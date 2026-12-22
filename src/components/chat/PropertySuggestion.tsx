@@ -30,9 +30,12 @@ export default function PropertySuggestion({
         <p className="font-semibold">
           {formatPriceWithUnitINR(property.price, property.priceUnit)}
         </p>
-        <p className="truncate text-sm text-slate-500">{property.title}</p>
-        <p className="text-xs text-slate-400">
-          {property.bedrooms} bd • {property.bathrooms} ba
+        <p className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">
+          {property.title}
+        </p>
+        <p className="truncate text-xs text-slate-500">
+          {property.neighborhood}, {property.city} • {property.bedrooms} BHK •{" "}
+          {property.area} sqft
         </p>
       </div>
       <button

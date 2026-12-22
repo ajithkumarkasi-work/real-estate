@@ -1,92 +1,88 @@
-import OpenAI from "openai";
-
+import { formatINR, formatPriceWithUnitINR } from "@/lib/utils";
 import type { ChatMessage } from "@/types/chat";
 import type { Property } from "@/types/property";
 
-const apiKey = import.meta.env.VITE_OPENAI_API_KEY as string | undefined;
-const client = apiKey
-  ? new OpenAI({
-      apiKey,
-      dangerouslyAllowBrowser: true,
-    })
-  : null;
+function calculateEmiReply(userText: string): string | null {
+  const match = userText.match(
+    /(?:emi|loan)\s*(?:for|on|of)?\s*[₹$]?\s*([\d,.]+)\s*(k|l|lac|lakh|cr|crore)?/i,
+  );
+  if (!match) return null;
 
-const SYSTEM_PROMPT =
-  "You are HomeGuide, the in-app assistant for a real estate website. You must answer any website-related question and property-related question. This includes: search filters, map usage, favorites, login/account, scheduling visits, EMI calculator, price history, similar properties, and navigation help. If the user asks a non-website topic, politely steer back to real estate and website help. Be friendly, concise, and practical. When matching properties are provided in context, reference them specifically by name, city, and price. If no direct property match exists, ask 1-2 clarifying questions and suggest next actions on the website. Keep responses under 180 words.";
+  const raw = Number.parseFloat(match[1].replace(/,/g, ""));
+  if (Number.isNaN(raw) || raw <= 0) return null;
 
-const WEBSITE_CONTEXT = {
-  pages: [
-    "Home",
-    "Search",
-    "Map Explore",
-    "Property Detail",
-    "Favorites",
-    "Dashboard",
-    "Login",
-  ],
-  capabilities: [
-    "Filter properties by city, type, status, budget, beds and baths",
-    "Explore listings on an interactive map and open details",
-    "Save favorites (login required)",
-    "Schedule property visits from property detail",
-    "Use EMI calculator, view price history and similar properties",
-    "Chat with the property assistant for discovery and website guidance",
-  ],
-  supportedCities: [
-    "Delhi",
-    "Mumbai",
-    "Bengaluru",
-    "Hyderabad",
-    "Pune",
-    "Chennai",
-  ],
-};
+  const unit = (match[2] ?? "").toLowerCase();
+  let propertyPrice = raw;
+  if (unit === "k") propertyPrice = raw * 1000;
+  else if (unit === "l" || unit === "lac" || unit === "lakh")
+    propertyPrice = raw * 100000;
+  else if (unit === "cr" || unit === "crore") propertyPrice = raw * 10000000;
+
+  const loanAmount = Math.round(propertyPrice * 0.8);
+  const monthlyRate = 8.5 / 100 / 12;
+  const months = 20 * 12;
+  const factor = Math.pow(1 + monthlyRate, months);
+  const emi = Math.round((loanAmount * monthlyRate * factor) / (factor - 1));
+
+  return `For a ${formatPriceWithUnitINR(propertyPrice, "total")} property (assuming 20% down payment → ${formatINR(loanAmount)} loan at 8.5% p.a. for 20 years), your estimated monthly EMI is **${formatINR(emi)}/mo**. You can fine-tune loan amount, rate, and tenure on any For Sale property's detail page.`;
+}
 
 function localWebsiteReply(userText: string): string | null {
   const text = userText.toLowerCase();
 
+  const emiReply = calculateEmiReply(userText);
+  if (emiReply) return emiReply;
+
   if (/who are you|what can you do|help|how to use/.test(text)) {
-    return "I can help with both property search and website guidance. You can ask about filters, map usage, favorites, login, scheduling visits, EMI, price history, and similar properties. Tell me your city, budget, and bedrooms to start finding matches.";
+    return "I'm NestIQ AI, your Indian real estate assistant. Ask me things like:\n• \"2 BHK in Chennai under ₹40K\"\n• \"Villas in Pune\"\n• \"Calculate EMI for ₹3.4 Cr\"\n• \"Compare saved properties\"";
   }
 
   if (/map|location|marker/.test(text)) {
-    return "Use Map Explore to view listings by location. Click any marker to see price and quick details, then open full property details. You can also switch between map and details on smaller screens.";
+    return "Open Map Explore to view clustered city pins across India. Click any city bubble (e.g. Chennai, Pune) to zoom in, hover sidebar cards to highlight pins, and click a price pin for quick details.";
   }
 
-  if (/favorite|save/.test(text)) {
-    return "You can save properties to Favorites from listing cards and property details. If not logged in, the app will ask you to sign in first. After login, open Favorites to compare saved homes.";
+  if (/favorite|save|compare/.test(text)) {
+    return "Tap the heart icon on any listing to save it to Favorites. In Favorites, select 2–3 properties to compare Price/sqft, Deposit, Maintenance, Furnishing, and RERA approvals side-by-side.";
   }
 
   if (/schedule|visit|book/.test(text)) {
-    return "Open any Property Detail page, choose a date and time slot in Schedule Visit, then submit your details. You can also review EMI, price history, and similar homes on the same page before booking.";
+    return "Open any Property Detail page, pick a date and time slot in Schedule Visit, and enter your phone number to confirm. You can also message the agent directly via WhatsApp.";
   }
 
   if (/emi|loan|interest|tenure/.test(text)) {
-    return "The Property Detail page includes an EMI calculator. Enter loan amount, interest rate, and tenure to get an instant monthly estimate and compare affordability across homes.";
+    return "Every For Sale property page includes an interactive EMI Calculator. Or tell me a budget like \"Calculate EMI for ₹3.4 Cr\" and I'll estimate it right here!";
   }
 
   if (/city|cities|where/.test(text)) {
-    return "The current supported cities are Delhi, Mumbai, Bengaluru, Hyderabad, Pune, and Chennai. You can filter by city from Home or Search.";
+    return "We currently cover Delhi, Mumbai, Bengaluru, Hyderabad, Pune, and Chennai with RERA-verified apartments, villas, studios, penthouses, and independent houses.";
   }
 
-  if (/login|account|profile|dashboard|logout/.test(text)) {
-    return "Use Login to access your account. Dashboard shows your profile area and account actions like logout. Favorites and some personalized actions require login.";
-  }
-
-  if (/search|filter|type|budget|bed|bath|rent|sale|buy/.test(text)) {
-    return "In Search, you can filter by city, property type, status (for sale or for rent), price range, and bedroom/bathroom needs. Share your exact budget and city, and I can suggest suitable listings now.";
+  if (/rera|approved|legal|verified/.test(text)) {
+    return "Every curated listing displays its RERA ID and local authority approval (CMDA, MahaRERA, BBMP, HMDA, DDA) on the property detail page, along with furnishing, facing, and parking details.";
   }
 
   return null;
 }
 
 function localPropertyReply(matchingProperties: Property[]): string {
-  const lead = matchingProperties[0];
-  if (lead) {
-    return `I found ${matchingProperties.length} matches, including ${lead.title} in ${lead.city}. You can open details, view on map, save to favorites, or schedule a visit.`;
+  if (!matchingProperties.length) {
+    return "I couldn't find an exact match for those criteria. Try asking for a city like Chennai, Pune, Mumbai, Bengaluru, Hyderabad, or Delhi with a budget (e.g., \"2 BHK in Chennai under ₹40K\").";
   }
 
-  return "I could not find an exact match yet. Share city, budget, property type, and bedrooms, and I will narrow options for you.";
+  const lines = matchingProperties.slice(0, 3).map((p) => {
+    const price = formatPriceWithUnitINR(p.price, p.priceUnit);
+    const extra = [
+      `${p.bedrooms} BHK`,
+      `${p.area} sqft`,
+      p.furnishing,
+      p.reraId ? "RERA Verified" : null,
+    ]
+      .filter(Boolean)
+      .join(" • ");
+    return `• **${p.title}** (${p.neighborhood}, ${p.city}) — ${price} (${extra})`;
+  });
+
+  return `I found ${matchingProperties.length} matching ${matchingProperties.length === 1 ? "property" : "properties"}:\n${lines.join("\n")}\n\nTap any card below to view full details, floor plan, or book a visit.`;
 }
 
 export async function callOpenAI(
@@ -97,7 +93,51 @@ export async function callOpenAI(
     .reverse()
     .find((message) => message.role === "user")?.content;
 
-  if (!client) {
+  try {
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messages: messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
+        matchingProperties: matchingProperties.map((property) => ({
+          id: property.id,
+          title: property.title,
+          price: property.price,
+          priceUnit: property.priceUnit,
+          bedrooms: property.bedrooms,
+          bathrooms: property.bathrooms,
+          city: property.city,
+          neighborhood: property.neighborhood,
+          type: property.type,
+          status: property.status,
+        })),
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Chat endpoint failed with status ${response.status}`);
+    }
+
+    const data = (await response.json()) as { content?: string };
+    if (data.content) return data.content;
+    throw new Error("Chat endpoint returned empty content");
+  } catch {
+    const hasSpecificSearchIntent =
+      latestUserMessage &&
+      (/\b(bhk|bed|under|below|chennai|mumbai|delhi|pune|bengaluru|bangalore|hyderabad|villa|studio|penthouse|apartment)\b/i.test(
+        latestUserMessage,
+      ) &&
+        matchingProperties.length > 0);
+
+    if (hasSpecificSearchIntent) {
+      return localPropertyReply(matchingProperties);
+    }
+
     const websiteReply = latestUserMessage
       ? localWebsiteReply(latestUserMessage)
       : null;
@@ -105,44 +145,4 @@ export async function callOpenAI(
     if (websiteReply) return websiteReply;
     return localPropertyReply(matchingProperties);
   }
-
-  const chatMessages = messages.map((message, index) => ({
-    role: message.role,
-    content:
-      message.content +
-      (index === messages.length - 1
-        ? `\n\n[WEBSITE CONTEXT]\n${JSON.stringify(
-            WEBSITE_CONTEXT,
-            null,
-            2,
-          )}\n\n[MATCHING PROPERTIES]\n${JSON.stringify(
-            matchingProperties.map((property) => ({
-              id: property.id,
-              title: property.title,
-              price: property.price,
-              priceUnit: property.priceUnit,
-              bedrooms: property.bedrooms,
-              bathrooms: property.bathrooms,
-              city: property.city,
-              neighborhood: property.neighborhood,
-              type: property.type,
-              status: property.status,
-            })),
-            null,
-            2,
-          )}`
-        : ""),
-  }));
-
-  const response = await client.chat.completions.create({
-    model: "gpt-4o",
-    messages: [{ role: "system", content: SYSTEM_PROMPT }, ...chatMessages],
-    max_tokens: 300,
-    temperature: 0.7,
-  });
-
-  return (
-    response.choices[0]?.message?.content ??
-    "I could not generate a response right now."
-  );
 }

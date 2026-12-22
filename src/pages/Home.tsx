@@ -1,9 +1,10 @@
 import {
   ArrowRight,
   Award,
+  Building,
   Building2,
+  Castle,
   ChevronDown,
-  Compass,
   Home as HomeIcon,
   LucideIcon,
   MapPin,
@@ -12,7 +13,7 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { usePropertyStore } from "@/store/propertyStore";
 import { useChatStore } from "@/store/chatStore";
@@ -22,8 +23,8 @@ const propertyTypes: Array<{ label: string; type: string; icon: LucideIcon }> =
   [
     { label: "Apartment", type: "apartment", icon: Building2 },
     { label: "House", type: "house", icon: HomeIcon },
-    { label: "Villa", type: "villa", icon: Compass },
-    { label: "Studio", type: "studio", icon: Sparkles },
+    { label: "Villa", type: "villa", icon: Castle },
+    { label: "Studio", type: "studio", icon: Building },
     { label: "Penthouse", type: "penthouse", icon: Award },
   ];
 
@@ -31,7 +32,7 @@ const cities = [
   {
     name: "Delhi",
     image:
-      "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=1200",
+      "https://images.unsplash.com/photo-1587474260584-136574528ed5?w=1200",
   },
   {
     name: "Mumbai",
@@ -85,13 +86,28 @@ export default function Home() {
   const navigate = useNavigate();
   const openChat = useChatStore((state) => state.open);
   const properties = usePropertyStore((state) => state.properties);
-  const featured = properties
+  const approvedProperties = properties.filter(
+    (property) =>
+      (property.approvalStatus ?? "approved") === "approved" &&
+      property.status !== "sold" &&
+      property.status !== "rented",
+  );
+  const featured = approvedProperties
     .filter((property) => property.featured)
     .slice(0, 6);
-  const total = properties.length;
+  const total = approvedProperties.length;
   const [location, setLocation] = useState("");
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
+  const [showStickySearch, setShowStickySearch] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setShowStickySearch(window.scrollY > 420);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   const handleSearch = () => {
     const params = new URLSearchParams();
@@ -103,8 +119,45 @@ export default function Home() {
 
   return (
     <div className="space-y-16 pb-10">
+      {showStickySearch ? (
+        <motion.div
+          initial={{ opacity: 0, y: -14 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="fixed left-0 right-0 top-[73px] z-[1100] border-b border-slate-200/70 bg-white/80 px-4 py-2.5 shadow-sm backdrop-blur-xl dark:border-slate-800/80 dark:bg-slate-950/80 lg:px-6"
+        >
+          <div className="mx-auto flex max-w-4xl items-center gap-2">
+            <input
+              value={location}
+              onChange={(event) => setLocation(event.target.value)}
+              onKeyDown={(event) => event.key === "Enter" && handleSearch()}
+              placeholder="Search city, neighborhood, or keyword..."
+              className="flex-1 rounded-full border border-slate-200 bg-white/90 px-4 py-2 text-sm text-slate-900 outline-none focus:border-brand dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            />
+            <div className="relative hidden sm:block">
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value)}
+                className="appearance-none rounded-full border border-slate-200 bg-white/90 py-2 pl-4 pr-9 text-sm text-slate-800 outline-none transition hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-slate-600"
+              >
+                <option value="">All Status</option>
+                <option value="for-sale">For Sale</option>
+                <option value="for-rent">For Rent</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            </div>
+            <button
+              type="button"
+              onClick={handleSearch}
+              className="rounded-full bg-brand px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800"
+            >
+              Search
+            </button>
+          </div>
+        </motion.div>
+      ) : null}
+
       <section className="relative overflow-hidden bg-slate-950 text-white">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(27,79,255,0.55),_transparent_36%),radial-gradient(circle_at_bottom_right,_rgba(255,180,0,0.25),_transparent_32%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(15,118,110,0.55),_transparent_38%),radial-gradient(circle_at_bottom_right,_rgba(217,119,6,0.22),_transparent_34%)]" />
         <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1502672023488-70e25813eb80?w=1600')] bg-cover bg-center opacity-35" />
         <div className="relative mx-auto max-w-7xl px-4 py-24 lg:px-6">
           <motion.div
@@ -300,7 +353,7 @@ export default function Home() {
       </section>
 
       <section className="mx-auto max-w-7xl px-4 lg:px-6">
-        <div className="rounded-[2rem] bg-gradient-to-r from-brand to-blue-700 p-8 text-white md:p-10">
+        <div className="rounded-[2rem] bg-gradient-to-r from-brand to-emerald-700 p-8 text-white md:p-10">
           <div className="flex flex-col items-start justify-between gap-6 lg:flex-row lg:items-center">
             <div>
               <h2 className="text-3xl font-bold">

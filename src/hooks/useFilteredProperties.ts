@@ -9,6 +9,9 @@ export function useFilteredProperties(
   return useMemo(() => {
     const query = filters.query.toLowerCase().trim();
     const filtered = properties.filter((property) => {
+      if ((property.approvalStatus ?? "approved") !== "approved") return false;
+      if (property.status === "sold" || property.status === "rented")
+        return false;
       const queryMatches =
         !query ||
         [
@@ -27,7 +30,9 @@ export function useFilteredProperties(
       const bedsMatches = property.bedrooms >= filters.minBeds;
       const bathsMatches = property.bathrooms >= filters.minBaths;
       const amenitiesMatch = filters.amenities.every((amenity) =>
-        property.amenities.includes(amenity),
+        property.amenities.some(
+          (item) => item.toLowerCase() === amenity.toLowerCase(),
+        ),
       );
 
       return (

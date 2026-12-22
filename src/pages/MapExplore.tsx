@@ -2,6 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SlidersHorizontal } from "lucide-react";
 
+const QUICK_CITIES = [
+  { label: "All India", value: "" },
+  { label: "Chennai", value: "Chennai" },
+  { label: "Mumbai", value: "Mumbai" },
+  { label: "Bengaluru", value: "Bengaluru" },
+  { label: "Pune", value: "Pune" },
+  { label: "Hyderabad", value: "Hyderabad" },
+  { label: "Delhi", value: "Delhi" },
+];
+
 import MapView from "@/components/map/MapView";
 import PropertyFilters from "@/components/property/PropertyFilters";
 import PropertyCard from "@/components/property/PropertyCard";
@@ -11,15 +21,24 @@ import { usePropertyStore } from "@/store/propertyStore";
 
 export default function MapExplore() {
   const [searchParams] = useSearchParams();
-  const { properties, filters } = usePropertyStore();
+  const { properties, filters, setFilters } = usePropertyStore();
   const user = useAuthStore((state) => state.user);
   const filtered = useFilteredProperties(properties, filters);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"map" | "details">("map");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [showDesktopFilters, setShowDesktopFilters] = useState(false);
   const refs = useRef<Record<string, HTMLDivElement | null>>({});
   const detailsScrollRef = useRef<HTMLElement | null>(null);
+  const desktopScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const cityParam = searchParams.get("city");
+    if (cityParam && cityParam !== filters.city) {
+      setFilters({ city: cityParam });
+    }
+  }, [searchParams, filters.city, setFilters]);
 
   useEffect(() => {
     const focusId = searchParams.get("focus");
@@ -35,11 +54,13 @@ export default function MapExplore() {
 
   useEffect(() => {
     if (!selectedId) return;
-    if (activeTab !== "details") return;
 
     const timer = window.setTimeout(() => {
       const target = refs.current[selectedId];
-      const container = detailsScrollRef.current;
+      const container =
+        activeTab === "details"
+          ? detailsScrollRef.current
+          : desktopScrollRef.current;
       if (!target || !container) return;
 
       const nextTop =
@@ -78,6 +99,8 @@ export default function MapExplore() {
           >
             <div
               onClick={() => setSelectedId(property.id)}
+              onMouseEnter={() => setHoveredId(property.id)}
+              onMouseLeave={() => setHoveredId(null)}
               role="button"
               tabIndex={0}
               onKeyDown={(event) => {
@@ -133,11 +156,14 @@ export default function MapExplore() {
           </div>
         </div>
         {activeTab === "map" ? (
-          <main className="min-h-0 flex-1 p-4 md:p-6">
+          <main className="flex min-h-0 flex-1 flex-col p-4 md:p-6">
             <MapView
               properties={filtered}
               selectedId={selectedId ?? undefined}
+              hoveredId={hoveredId ?? undefined}
+              selectedCity={filters.city}
               onSelect={setSelectedId}
+              onClusterSelect={(city) => setFilters({ city })}
               onMarkerSelect={(id) => {
                 setSelectedId(id);
                 setActiveTab("details");
@@ -169,7 +195,10 @@ export default function MapExplore() {
 
       <div className="hidden h-full min-h-0 lg:grid lg:grid-cols-[420px_1fr]">
         <aside className="min-h-0 border-r bg-white dark:bg-slate-900">
-          <div className="h-full min-h-0 overflow-y-auto p-4">
+          <div
+            ref={desktopScrollRef}
+            className="h-full min-h-0 overflow-y-auto p-4"
+          >
             <div className="mb-4 flex items-center justify-between">
               <p className="text-sm text-slate-500 dark:text-slate-300">
                 {filtered.length} properties
@@ -191,12 +220,60 @@ export default function MapExplore() {
             {detailsContent}
           </div>
         </aside>
-        <main className="min-h-0 p-4 lg:p-0">
-          <div className="h-full p-4 lg:p-0">
+        <main className="relative min-h-0 p-4 lg:p-3">
+          <div className="pointer-events-none absolute left-14 right-5 top-5 z-[1000] flex flex-wrap items-center justify-between gap-2">
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white/90 p-1.5 shadow-lg backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/90">
+              {QUICK_CITIES.map((city) => (
+                <button
+                  key={city.label}
+                  type="button"
+                  onClick={() => {
+                    setFilters({ city: city.value });
+                    setSelectedId(null);
+                  }}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                    filters.city === city.value
+                      ? "bg-brand text-white shadow-sm"
+                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  {city.label}
+                </button>
+              ))}
+            </div>
+            <div className="pointer-events-auto flex items-center gap-1 rounded-2xl border border-slate-200/80 bg-white/90 p-1.5 shadow-lg backdrop-blur dark:border-slate-700/80 dark:bg-slate-900/90">
+              {[
+                { label: "All", value: "" },
+                { label: "Rent", value: "for-rent" },
+                { label: "Sale", value: "for-sale" },
+              ].map((st) => (
+                <button
+                  key={st.label}
+                  type="button"
+                  onClick={() =>
+                    setFilters({
+                      status: st.value as typeof filters.status,
+                    })
+                  }
+                  className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+                    filters.status === st.value
+                      ? "bg-brand text-white shadow-sm"
+                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="h-full">
             <MapView
               properties={filtered}
               selectedId={selectedId ?? undefined}
+              hoveredId={hoveredId ?? undefined}
+              selectedCity={filters.city}
               onSelect={setSelectedId}
+              onClusterSelect={(city) => setFilters({ city })}
             />
           </div>
         </main>

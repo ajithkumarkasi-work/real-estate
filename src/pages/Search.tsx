@@ -1,4 +1,4 @@
-import { LayoutGrid, Rows3 } from "lucide-react";
+import { LayoutGrid, RotateCcw, Rows3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams, Link } from "react-router-dom";
 
@@ -9,7 +9,7 @@ import { DEFAULT_FILTERS, usePropertyStore } from "@/store/propertyStore";
 
 export default function Search() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const { properties, filters, setFilters, viewMode, setViewMode } =
+  const { properties, filters, setFilters, resetFilters, viewMode, setViewMode } =
     usePropertyStore();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(
@@ -137,6 +137,101 @@ export default function Search() {
             Map View
           </Link>
         </div>
+      </div>
+
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        {[
+          {
+            label: "All",
+            active:
+              !filters.status &&
+              filters.maxPrice === DEFAULT_FILTERS.maxPrice &&
+              !filters.type,
+            onClick: () => resetFilters(),
+          },
+          {
+            label: "For Rent",
+            active:
+              filters.status === "for-rent" &&
+              filters.maxPrice === DEFAULT_FILTERS.maxPrice,
+            onClick: () =>
+              setFilters({
+                status: filters.status === "for-rent" ? "" : "for-rent",
+                maxPrice: DEFAULT_FILTERS.maxPrice,
+              }),
+          },
+          {
+            label: "For Sale",
+            active:
+              filters.status === "for-sale" &&
+              filters.maxPrice === DEFAULT_FILTERS.maxPrice,
+            onClick: () =>
+              setFilters({
+                status: filters.status === "for-sale" ? "" : "for-sale",
+                maxPrice: DEFAULT_FILTERS.maxPrice,
+              }),
+          },
+          {
+            label: "Under ₹50K/mo",
+            active:
+              filters.status === "for-rent" && filters.maxPrice === 50000,
+            onClick: () =>
+              setFilters({ status: "for-rent", minPrice: 0, maxPrice: 50000 }),
+          },
+          {
+            label: "Under ₹1 Cr",
+            active:
+              filters.status === "for-sale" && filters.maxPrice === 10000000,
+            onClick: () =>
+              setFilters({
+                status: "for-sale",
+                minPrice: 0,
+                maxPrice: 10000000,
+              }),
+          },
+          {
+            label: "Villas",
+            active: filters.type === "villa",
+            onClick: () =>
+              setFilters({ type: filters.type === "villa" ? "" : "villa" }),
+          },
+          {
+            label: "Studios",
+            active: filters.type === "studio",
+            onClick: () =>
+              setFilters({ type: filters.type === "studio" ? "" : "studio" }),
+          },
+        ].map((chip) => (
+          <button
+            key={chip.label}
+            type="button"
+            onClick={chip.onClick}
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition sm:text-sm ${
+              chip.active
+                ? "border-brand bg-brand text-white shadow-sm"
+                : "border-slate-200 bg-white text-slate-700 hover:border-brand/40 hover:bg-brand-50/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
+        {(filters.query ||
+          filters.city ||
+          filters.type ||
+          filters.status ||
+          filters.minPrice > 0 ||
+          filters.maxPrice < DEFAULT_FILTERS.maxPrice ||
+          filters.minBeds > 0 ||
+          filters.amenities.length > 0) && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset
+          </button>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-[320px_1fr]">

@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import ConfirmModal from "@/components/ui/ConfirmModal";
 import { useAuthStore } from "@/store/authStore";
 import { useFavoritesStore } from "@/store/favoritesStore";
+import { useNotificationStore } from "@/store/notificationStore";
 import { usePropertyStore } from "@/store/propertyStore";
 
 const TIME_SLOTS = [
@@ -62,6 +63,7 @@ export default function Dashboard() {
   const [editingVisitId, setEditingVisitId] = useState<string | null>(null);
   const [editDate, setEditDate] = useState("");
   const [editTime, setEditTime] = useState("10:00 AM");
+  const [editMessage, setEditMessage] = useState("");
   const [pendingAction, setPendingAction] = useState<
     null | { type: "logout" } | { type: "cancel-visit"; visitId: string }
   >(null);
@@ -78,10 +80,16 @@ export default function Dashboard() {
       new Date(right.date).getTime() - new Date(left.date).getTime(),
   );
 
-  const startReschedule = (visitId: string, dateIso: string, time: string) => {
+  const startReschedule = (
+    visitId: string,
+    dateIso: string,
+    time: string,
+    message: string,
+  ) => {
     setEditingVisitId(visitId);
     setEditDate(format(new Date(dateIso), "yyyy-MM-dd"));
     setEditTime(time);
+    setEditMessage(message);
   };
 
   const isPastTimeForEditDate = (time: string) => {
@@ -110,8 +118,28 @@ export default function Dashboard() {
     updateVisitRequest(editingVisitId, {
       date: selected.toISOString(),
       time: editTime,
+      message: editMessage.trim(),
     });
-    toast.success("Visit rescheduled");
+    toast.success("Visit updated");
+    const targetVisit = user.visitRequests.find((v) => v.id === editingVisitId);
+    const targetProp = properties.find((p) => p.id === targetVisit?.propertyId);
+    const addNotification = useNotificationStore.getState().addNotification;
+    addNotification({
+      title: "Visit Rescheduled",
+      message: `${user.name} rescheduled ${targetProp?.title ?? "a visit"} to ${format(selected, "MMM d, yyyy")} at ${editTime}.`,
+      targetRole: "admin",
+      actorId: user.id,
+      link: "/admin",
+    });
+    if (targetProp?.ownerId && targetProp.ownerId !== user.id) {
+      addNotification({
+        title: "Visit Rescheduled",
+        message: `${user.name} rescheduled ${targetProp.title} to ${format(selected, "MMM d, yyyy")} at ${editTime}.`,
+        targetUserId: targetProp.ownerId,
+        actorId: user.id,
+        link: "/seller/dashboard",
+      });
+    }
     setEditingVisitId(null);
   };
 
@@ -128,7 +156,30 @@ export default function Dashboard() {
     if (editingVisitId === pendingAction.visitId) {
       setEditingVisitId(null);
     }
+    const cancelledVisit = user.visitRequests.find(
+      (v) => v.id === pendingAction.visitId,
+    );
+    const cancelledProp = properties.find(
+      (p) => p.id === cancelledVisit?.propertyId,
+    );
     removeVisitRequest(pendingAction.visitId);
+    const addNotification = useNotificationStore.getState().addNotification;
+    addNotification({
+      title: "Visit Cancelled",
+      message: `${user.name} cancelled their visit for ${cancelledProp?.title ?? "a property"}.`,
+      targetRole: "admin",
+      actorId: user.id,
+      link: "/admin",
+    });
+    if (cancelledProp?.ownerId && cancelledProp.ownerId !== user.id) {
+      addNotification({
+        title: "Visit Cancelled",
+        message: `${user.name} cancelled their visit for ${cancelledProp.title}.`,
+        targetUserId: cancelledProp.ownerId,
+        actorId: user.id,
+        link: "/seller/dashboard",
+      });
+    }
     setPendingAction(null);
   };
 
@@ -282,6 +333,19 @@ export default function Dashboard() {
                     >
                       {isFuture ? "Upcoming" : "Past"}
                     </span>
+                    <span
+                      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold capitalize ${
+                        visit.status === "confirmed"
+                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                          : visit.status === "completed"
+                            ? "bg-brand/15 text-brand dark:bg-brand/25 dark:text-brand-300"
+                            : visit.status === "cancelled"
+                              ? "bg-red-100 text-red-700 dark:bg-red-950/50 dark:text-red-300"
+                              : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                      }`}
+                    >
+                      {visit.status ?? "pending"}
+                    </span>
                   </div>
                 </div>
 
@@ -317,7 +381,12 @@ export default function Dashboard() {
                         <button
                           onClick={(event) => {
                             event.stopPropagation();
-                            startReschedule(visit.id, visit.date, visit.time);
+                            startReschedule(
+                              visit.id,
+                              visit.date,
+                              visit.time,
+                              visit.message ?? "",
+                            );
                           }}
                           className={`${actionButtonClass} border-brand bg-brand/10 text-brand hover:bg-brand/20 dark:border-brand dark:bg-brand/20 dark:text-sky-200`}
                         >
@@ -400,6 +469,18 @@ export default function Dashboard() {
                           Close
                         </button>
                       </div>
+                    </div>
+                    <div className="mt-3">
+                      <label className="mb-1.5 block text-xs font-medium text-slate-600 dark:text-slate-300">
+                        Message / Notes
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editMessage}
+                        onChange={(event) => setEditMessage(event.target.value)}
+                        placeholder="Add or update your note for the seller/admin..."
+                        className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      />
                     </div>
                   </div>
                 ) : null}

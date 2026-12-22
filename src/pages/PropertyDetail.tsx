@@ -2,18 +2,30 @@ import {
   ArrowLeft,
   Bath,
   BedDouble,
+  Building2,
+  CalendarCheck,
+  Car,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Copy,
+  GraduationCap,
   Heart,
   Home as HomeIcon,
+  Hospital,
   MapPin,
+  MessageCircle,
+  Phone,
+  ShieldCheck,
+  Sofa,
   SquareStack,
   Tag,
+  TrainFront,
   Trash2,
   X,
 } from "lucide-react";
 import { format } from "date-fns";
+import { motion } from "framer-motion";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Navigate,
@@ -25,6 +37,8 @@ import { DayPicker } from "react-day-picker";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import L from "leaflet";
+import { MapContainer, Marker, TileLayer } from "react-leaflet";
 import { toast } from "sonner";
 
 import PropertyCard from "@/components/property/PropertyCard";
@@ -33,8 +47,9 @@ import ConfirmModal from "@/components/ui/ConfirmModal";
 import { mockAgents } from "@/data/mockAgents";
 import { useAuthStore } from "@/store/authStore";
 import { useFavoritesStore } from "@/store/favoritesStore";
+import { useNotificationStore } from "@/store/notificationStore";
 import { usePropertyStore } from "@/store/propertyStore";
-import { formatINR, formatPriceWithUnitINR } from "@/lib/utils";
+import { formatINR, formatINRCompact, formatPriceWithUnitINR } from "@/lib/utils";
 
 const TIME_SLOTS = [
   "9:00 AM",
@@ -136,14 +151,33 @@ export default function PropertyDetail({
   const {
     isAuthenticated,
     user,
+    allUsers,
     setVisitRequestForProperty,
     removeVisitRequest,
   } = useAuthStore();
   const { toggle, isFavorite } = useFavoritesStore();
   const property = id ? getById(id) : undefined;
-  const agent = mockAgents.find(
+  const owner = property?.ownerId
+    ? allUsers.find((candidate) => candidate.id === property.ownerId)
+    : undefined;
+  const fallbackAgent = mockAgents.find(
     (candidate) => candidate.id === property?.agentId,
   );
+  const agent = owner
+    ? {
+        id: owner.id,
+        name: owner.name,
+        photo: fallbackAgent?.photo ?? property?.images[0] ?? "",
+        title:
+          owner.sellerProfile?.agencyName ??
+          `${owner.sellerProfile?.sellerType ?? "Property"} • ${owner.sellerProfile?.city ?? property?.city ?? "India"}`,
+        phone: owner.sellerProfile?.phone ?? fallbackAgent?.phone ?? "",
+        email: owner.email,
+        bio:
+          owner.sellerProfile?.bio ??
+          "Verified NestIQ seller. Reach out for tours or property details.",
+      }
+    : fallbackAgent;
   const [expanded, setExpanded] = useState(false);
   const visitedRef = useRef(false);
   const [emiLoanAmount, setEmiLoanAmount] = useState(0);
@@ -154,6 +188,7 @@ export default function PropertyDetail({
   const [modalScrollProgress, setModalScrollProgress] = useState(0);
   const promotedToPageRef = useRef(false);
   const restoredPromotedScrollRef = useRef(false);
+  const visitSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!isModal) {
@@ -195,18 +230,21 @@ export default function PropertyDetail({
     updateProperty(property.id, { views: property.views + 1 });
   }, [property, updateProperty]);
 
-  const similar = useMemo(
-    () =>
-      properties
-        .filter(
-          (candidate) =>
-            candidate.id !== property?.id &&
-            candidate.city === property?.city &&
-            candidate.type === property?.type,
-        )
-        .slice(0, 3),
-    [property, properties],
-  );
+  const similar = useMemo(() => {
+    if (!property) return [];
+    const sameStatus = properties.filter(
+      (candidate) =>
+        candidate.id !== property.id && candidate.status === property.status,
+    );
+    const scored = sameStatus.sort((a, b) => {
+      const scoreA =
+        (a.city === property.city ? 2 : 0) + (a.type === property.type ? 1 : 0);
+      const scoreB =
+        (b.city === property.city ? 2 : 0) + (b.type === property.type ? 1 : 0);
+      return scoreB - scoreA;
+    });
+    return scored.slice(0, 3);
+  }, [property, properties]);
   const initialSchedule = useMemo(() => getEarliestDateTimeFromNow(), []);
   const {
     register,
@@ -334,14 +372,20 @@ export default function PropertyDetail({
 
   const priceHistory = useMemo(() => {
     if (!property) return [];
+    if (property.priceHistory?.length) {
+      return property.priceHistory.map((point) => ({
+        label: point.month,
+        value: point.price,
+      }));
+    }
 
     const points = [
-      { label: "6 mo ago", factor: 0.92 },
-      { label: "5 mo ago", factor: 0.94 },
-      { label: "4 mo ago", factor: 0.95 },
-      { label: "3 mo ago", factor: 0.97 },
-      { label: "2 mo ago", factor: 0.99 },
-      { label: "Current", factor: 1 },
+      { label: "Jul", factor: 0.92 },
+      { label: "Aug", factor: 0.94 },
+      { label: "Sep", factor: 0.95 },
+      { label: "Oct", factor: 0.97 },
+      { label: "Nov", factor: 0.99 },
+      { label: "Dec", factor: 1 },
     ];
 
     return points.map((point) => ({
@@ -404,7 +448,30 @@ export default function PropertyDetail({
       message: values.message,
       createdAt: existingVisit?.createdAt ?? new Date().toISOString(),
     });
-    toast.success(existingVisit ? "Visit schedule updated" : "Visit scheduled");
+    toast.success(
+      existingVisit
+        ? `Visit updated for ${format(selectedDate, "MMM d, yyyy")} at ${values.time}`
+        : `Visit scheduled for ${format(selectedDate, "MMM d, yyyy")} at ${values.time}`,
+    );
+    const addNotification = useNotificationStore.getState().addNotification;
+    const actionLabel = existingVisit ? "Visit Rescheduled" : "New Visit Booked";
+    const dateSummary = `${format(selectedDate, "MMM d, yyyy")} at ${values.time}`;
+    addNotification({
+      title: actionLabel,
+      message: `${values.name} scheduled ${property.title} for ${dateSummary}.`,
+      targetRole: "admin",
+      actorId: user?.id,
+      link: "/admin",
+    });
+    if (property.ownerId && property.ownerId !== user?.id) {
+      addNotification({
+        title: actionLabel,
+        message: `${values.name} requested a visit for ${property.title} (${dateSummary}).`,
+        targetUserId: property.ownerId,
+        actorId: user?.id,
+        link: "/seller/dashboard",
+      });
+    }
     setIsEditingVisit(false);
     reset({
       name: user?.name ?? "",
@@ -420,7 +487,12 @@ export default function PropertyDetail({
     ? property.description
     : `${property.description.slice(0, 200)}${property.description.length > 200 ? "..." : ""}`;
 
-  const locationThumbnailUrl = `https://staticmap.openstreetmap.de/staticmap.php?center=${property.coordinates.lat},${property.coordinates.lng}&zoom=14&size=1200x500&maptype=mapnik&markers=${property.coordinates.lat},${property.coordinates.lng},red`;
+  const mapboxToken = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined;
+  const hasMapbox =
+    Boolean(mapboxToken) && mapboxToken !== "your_mapbox_token_here";
+  const locationThumbnailUrl = hasMapbox
+    ? `https://api.mapbox.com/styles/v1/mapbox/streets-v12/static/pin-l+0f766e(${property.coordinates.lng},${property.coordinates.lat})/${property.coordinates.lng},${property.coordinates.lat},14,0/1000x420@2x?access_token=${mapboxToken}`
+    : `https://staticmap.openstreetmap.de/staticmap.php?center=${property.coordinates.lat},${property.coordinates.lng}&zoom=14&size=1200x500&maptype=mapnik&markers=${property.coordinates.lat},${property.coordinates.lng},red`;
 
   const openFocusedMap = () => {
     navigate(
@@ -508,30 +580,43 @@ export default function PropertyDetail({
     <div
       className={
         isModal
-          ? "absolute inset-0 z-40 overflow-y-auto px-3 py-4 sm:px-4 sm:py-6"
+          ? "fixed inset-0 z-[1350] overflow-y-auto px-2 py-3 transition-colors duration-200 sm:px-6 sm:py-6"
           : "min-h-[calc(100vh-4rem)] bg-slate-900/30 px-0 py-0 dark:bg-black/40 sm:px-4 sm:py-4"
       }
       style={
         isModal
           ? {
-              backgroundColor: `rgba(0, 0, 0, ${0.5 - modalScrollProgress * 0.28})`,
+              backgroundColor: `rgba(15, 23, 42, ${0.52 - modalScrollProgress * 0.22})`,
               backdropFilter: `blur(${10 - modalScrollProgress * 6}px)`,
+              padding:
+                modalScrollProgress > 0.15
+                  ? `${Math.max(0, 12 * (1 - modalScrollProgress))}px`
+                  : undefined,
             }
           : undefined
       }
       onClick={isModal ? goBack : undefined}
     >
-      <div
+      <motion.div
+        initial={
+          isModal
+            ? { opacity: 0, y: 28, scale: 0.96 }
+            : locationState?.promotedFromModal
+              ? { opacity: 0.96, y: 6 }
+              : false
+        }
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: "spring", stiffness: 320, damping: 30 }}
         className={
           isModal
-            ? "mx-auto w-full max-w-7xl overflow-hidden rounded-3xl border border-slate-200 bg-slate-50 shadow-2xl dark:border-slate-700 dark:bg-slate-950"
+            ? "mx-auto w-full max-w-7xl overflow-hidden border border-slate-200 bg-slate-50 shadow-2xl dark:border-slate-700 dark:bg-slate-950"
             : "mx-auto min-h-[calc(100vh-4rem)] max-w-7xl rounded-none border-x border-slate-200/70 bg-slate-50 shadow-2xl dark:border-slate-800/80 dark:bg-slate-950 sm:min-h-[calc(100vh-5rem)] sm:rounded-3xl sm:border"
         }
         style={
           isModal
             ? {
-                opacity: 1 - modalScrollProgress * 0.18,
-                transform: `translateY(${modalScrollProgress * 10}px) scale(${1 - modalScrollProgress * 0.015})`,
+                borderRadius: `${Math.round(24 * (1 - modalScrollProgress * 0.65))}px`,
+                transform: `translateY(${-modalScrollProgress * 8}px) scale(${0.985 + modalScrollProgress * 0.015})`,
               }
             : undefined
         }
@@ -539,15 +624,31 @@ export default function PropertyDetail({
       >
         <div
           className={`space-y-6 px-4 py-6 lg:px-6 ${
-            isModal ? "max-h-[calc(100vh-8rem)] overflow-y-auto" : ""
+            isModal ? "max-h-[calc(100vh-3.5rem)] overflow-y-auto" : ""
           }`}
           onScroll={isModal ? handleModalContentScroll : undefined}
         >
+          {isModal ? (
+            <div className="mx-auto flex flex-col items-center gap-1.5 pb-1 lg:hidden">
+              <div className="h-1 w-10 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                <div
+                  className="h-full rounded-full bg-brand transition-all duration-100"
+                  style={{ width: `${Math.max(25, modalScrollProgress * 100)}%` }}
+                />
+              </div>
+              <span className="text-[11px] font-medium text-slate-400">
+                {modalScrollProgress > 0.55
+                  ? "Opening full page..."
+                  : "Scroll to expand"}
+              </span>
+            </div>
+          ) : null}
           {!isModal ? (
             <div className="flex justify-between gap-3 items-center">
               <div className="min-w-0 text-sm text-slate-500">
                 <p className="truncate">
-                  Home &gt; {property.city} &gt; {property.type} &gt;{" "}
+                  Home &gt; {property.city} &gt;{" "}
+                  <span className="capitalize">{property.type}</span> &gt;{" "}
                   {property.title}
                 </p>
               </div>
@@ -562,83 +663,64 @@ export default function PropertyDetail({
               </button>
             </div>
           ) : null}
-          <div className="relative lg:px-14">
-            {isModal && previousProperty ? (
-              <button
-                type="button"
-                onClick={() => navigateToProperty(previousProperty.id, "prev")}
-                className="absolute left-0 top-1/2 z-0 hidden w-36 -translate-x-1/3 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/40 bg-black/40 text-left text-white shadow-xl backdrop-blur md:block"
-              >
-                <img
-                  src={previousProperty.images[0]}
-                  alt={previousProperty.title}
-                  className="h-20 w-full object-cover opacity-85"
-                />
-                <div className="flex items-center gap-1 px-2 py-1.5 text-xs font-semibold">
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  <span className="truncate">{previousProperty.title}</span>
-                </div>
-              </button>
-            ) : null}
-
-            {isModal && nextProperty ? (
-              <button
-                type="button"
-                onClick={() => navigateToProperty(nextProperty.id, "next")}
-                className="absolute right-0 top-1/2 z-0 hidden w-36 translate-x-1/3 -translate-y-1/2 overflow-hidden rounded-2xl border border-white/40 bg-black/40 text-right text-white shadow-xl backdrop-blur md:block"
-              >
-                <img
-                  src={nextProperty.images[0]}
-                  alt={nextProperty.title}
-                  className="h-20 w-full object-cover opacity-85"
-                />
-                <div className="flex items-center justify-end gap-1 px-2 py-1.5 text-xs font-semibold">
-                  <span className="truncate">{nextProperty.title}</span>
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </div>
-              </button>
-            ) : null}
-
-            <div className="relative z-10">
-              <PropertyGallery
-                images={property.images}
-                title={property.title}
-              />
-              {isModal ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={goBack}
-                    aria-label="Close property details"
-                    className="absolute right-2 top-2 z-30 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/45 bg-black/45 text-white shadow-lg backdrop-blur transition hover:bg-black/65 sm:right-3 sm:top-3"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigateToProperty(previousProperty?.id ?? null, "prev")
-                    }
-                    disabled={!previousProperty}
-                    aria-label="Previous property"
-                    className="absolute left-2 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/50 bg-black/45 p-2 text-white shadow-lg backdrop-blur transition hover:bg-black/65 disabled:cursor-not-allowed disabled:opacity-40 sm:left-4 sm:p-2.5"
-                  >
-                    <ChevronLeft className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      navigateToProperty(nextProperty?.id ?? null, "next")
-                    }
-                    disabled={!nextProperty}
-                    aria-label="Next property"
-                    className="absolute right-2 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/50 bg-black/45 p-2 text-white shadow-lg backdrop-blur transition hover:bg-black/65 disabled:cursor-not-allowed disabled:opacity-40 sm:right-4 sm:p-2.5"
-                  >
-                    <ChevronRight className="h-5 w-5" />
-                  </button>
-                </>
-              ) : null}
+          {isModal ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-3 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateToProperty(previousProperty?.id ?? null, "prev")
+                  }
+                  disabled={!previousProperty}
+                  aria-label="Previous property"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                  <span className="hidden max-w-[140px] truncate sm:inline">
+                    {previousProperty ? previousProperty.title : "Previous"}
+                  </span>
+                  <span className="sm:hidden">Prev</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateToProperty(nextProperty?.id ?? null, "next")
+                  }
+                  disabled={!nextProperty}
+                  aria-label="Next property"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span className="hidden max-w-[140px] truncate sm:inline">
+                    {nextProperty ? nextProperty.title : "Next"}
+                  </span>
+                  <span className="sm:hidden">Next</span>
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => promoteToPage(0)}
+                  className="rounded-full border border-brand/30 bg-brand/5 px-3 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand/15"
+                >
+                  Full Page
+                </button>
+                <button
+                  type="button"
+                  onClick={goBack}
+                  aria-label="Close property details"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+          ) : null}
+          <div>
+            <PropertyGallery
+              images={property.images}
+              title={property.title}
+            />
           </div>
 
           <div className="grid gap-8 lg:grid-cols-[2fr_1fr]">
@@ -700,11 +782,59 @@ export default function PropertyDetail({
                       className="rounded-2xl border p-3 sm:p-4"
                     >
                       <Icon className="h-5 w-5 text-brand" />
-                      <p className="mt-2 text-sm text-slate-500">
+                      <p className="mt-2 text-sm capitalize text-slate-500">
                         {label as string}
                       </p>
                     </div>
                   ))}
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {property.reraId ? (
+                    <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                      <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                          {property.approval ?? "RERA Verified"}
+                        </p>
+                        <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          RERA: {property.reraId}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+                  {property.furnishing ? (
+                    <div className="flex items-center gap-3 rounded-2xl border p-3">
+                      <Sofa className="h-5 w-5 shrink-0 text-brand" />
+                      <div>
+                        <p className="text-xs text-slate-500">Furnishing</p>
+                        <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                          {property.furnishing}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+                  {property.parking || property.facing ? (
+                    <div className="flex items-center gap-3 rounded-2xl border p-3">
+                      {property.facing ? (
+                        <Compass className="h-5 w-5 shrink-0 text-brand" />
+                      ) : (
+                        <Car className="h-5 w-5 shrink-0 text-brand" />
+                      )}
+                      <div>
+                        <p className="text-xs text-slate-500">
+                          Parking & Facing
+                        </p>
+                        <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                          {[
+                            property.parking,
+                            property.facing ? `${property.facing} Facing` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="mt-6">
                   <p className="break-words text-slate-600 dark:text-slate-300">
@@ -761,16 +891,49 @@ export default function PropertyDetail({
                   onClick={openFocusedMap}
                   className="group w-full overflow-hidden rounded-2xl border text-left"
                 >
-                  <img
-                    src={locationThumbnailUrl}
-                    alt={`Map preview of ${property.neighborhood}, ${property.city}`}
-                    className="h-56 w-full object-cover transition duration-300 group-hover:scale-[1.02]"
-                    loading="lazy"
-                    onError={(event) => {
-                      event.currentTarget.onerror = null;
-                      event.currentTarget.src = property.images[0];
-                    }}
-                  />
+                  {hasMapbox ? (
+                    <img
+                      src={locationThumbnailUrl}
+                      alt={`Map preview of ${property.neighborhood}, ${property.city}`}
+                      className="h-56 w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+                      loading="lazy"
+                      onError={(event) => {
+                        event.currentTarget.onerror = null;
+                        event.currentTarget.src = property.images[0];
+                      }}
+                    />
+                  ) : (
+                    <div className="pointer-events-none h-56 w-full">
+                      <MapContainer
+                        center={[
+                          property.coordinates.lat,
+                          property.coordinates.lng,
+                        ]}
+                        zoom={14}
+                        dragging={false}
+                        scrollWheelZoom={false}
+                        doubleClickZoom={false}
+                        zoomControl={false}
+                        attributionControl={false}
+                        className="h-full w-full"
+                        style={{ height: "100%", width: "100%" }}
+                      >
+                        <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
+                        <Marker
+                          position={[
+                            property.coordinates.lat,
+                            property.coordinates.lng,
+                          ]}
+                          icon={L.divIcon({
+                            className: "property-price-marker",
+                            html: `<div class="map-price-pin map-price-pin--selected"><span class="map-price-pin__dot" style="background:#ffffff;"></span><span>${formatPriceWithUnitINR(property.price, property.priceUnit)}</span></div>`,
+                            iconSize: [0, 0],
+                            iconAnchor: [0, 0],
+                          })}
+                        />
+                      </MapContainer>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between bg-white px-4 py-3 text-sm font-medium text-slate-700 dark:bg-slate-900 dark:text-slate-200">
                     <span>Open this property on map</span>
                     <span className="rounded-full border border-brand px-3 py-1 text-xs font-semibold text-brand">
@@ -778,39 +941,370 @@ export default function PropertyDetail({
                     </span>
                   </div>
                 </button>
+                <div className="mt-4">
+                  <p className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Nearby Landmarks
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {[
+                      {
+                        icon: TrainFront,
+                        label: `${property.neighborhood} Metro / Transit`,
+                        distance: "1.2 km",
+                      },
+                      {
+                        icon: Hospital,
+                        label: `${property.city} Multi-Specialty Hospital`,
+                        distance: "1.8 km",
+                      },
+                      {
+                        icon: GraduationCap,
+                        label: `${property.neighborhood} International School`,
+                        distance: "2.1 km",
+                      },
+                      {
+                        icon: Building2,
+                        label: `${property.city} Tech & Business Hub`,
+                        distance: "3.4 km",
+                      },
+                    ].map(({ icon: LandmarkIcon, label, distance }) => (
+                      <div
+                        key={label}
+                        className="flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-sm"
+                      >
+                        <span className="flex min-w-0 items-center gap-2 text-slate-700 dark:text-slate-200">
+                          <LandmarkIcon className="h-4 w-4 shrink-0 text-brand" />
+                          <span className="truncate">{label}</span>
+                        </span>
+                        <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                          {distance}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </section>
 
               <section className="rounded-3xl border bg-white p-4 dark:bg-slate-900 sm:p-6">
-                <h2 className="mb-4 text-xl font-bold sm:text-2xl">
-                  Price History
-                </h2>
-                <div className="space-y-3">
-                  {priceHistory.map((point) => (
-                    <div key={point.label} className="space-y-1">
-                      <div className="flex items-center justify-between text-sm">
-                        <span className="text-slate-500">{point.label}</span>
-                        <span className="font-semibold text-slate-800 dark:text-slate-100">
-                          {formatINR(point.value)}
-                        </span>
-                      </div>
-                      <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800">
-                        <div
-                          className="h-full rounded-full bg-brand"
-                          style={{
-                            width: `${Math.max(40, (point.value / property.price) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xl font-bold sm:text-2xl">
+                    Floor Plan
+                  </h2>
+                  <span className="rounded-full bg-brand/10 px-3 py-1 text-xs font-semibold text-brand">
+                    {property.area} sqft • {property.bedrooms} BHK
+                  </span>
                 </div>
+                <div className="overflow-hidden rounded-2xl border bg-slate-50 p-4 dark:bg-slate-950">
+                  <svg
+                    viewBox="0 0 560 220"
+                    className="h-48 w-full"
+                    role="img"
+                    aria-label="Schematic floor plan"
+                  >
+                    <rect
+                      x="10"
+                      y="10"
+                      width="540"
+                      height="200"
+                      rx="12"
+                      fill="none"
+                      stroke="#0F766E"
+                      strokeWidth="2.5"
+                    />
+                    <rect
+                      x="18"
+                      y="18"
+                      width="220"
+                      height="115"
+                      rx="6"
+                      fill="rgba(15,118,110,0.08)"
+                      stroke="#0F766E"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x="128"
+                      y="72"
+                      textAnchor="middle"
+                      className="fill-slate-800 text-xs font-semibold dark:fill-slate-200"
+                    >
+                      Living & Dining
+                    </text>
+                    <text
+                      x="128"
+                      y="90"
+                      textAnchor="middle"
+                      className="fill-slate-500 text-[10px]"
+                    >
+                      {Math.round(property.area * 0.34)} sqft
+                    </text>
+                    <rect
+                      x="246"
+                      y="18"
+                      width="145"
+                      height="115"
+                      rx="6"
+                      fill="rgba(15,118,110,0.05)"
+                      stroke="#0F766E"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x="318"
+                      y="72"
+                      textAnchor="middle"
+                      className="fill-slate-800 text-xs font-semibold dark:fill-slate-200"
+                    >
+                      Master Suite
+                    </text>
+                    <text
+                      x="318"
+                      y="90"
+                      textAnchor="middle"
+                      className="fill-slate-500 text-[10px]"
+                    >
+                      {Math.round(property.area * 0.24)} sqft
+                    </text>
+                    <rect
+                      x="399"
+                      y="18"
+                      width="143"
+                      height="115"
+                      rx="6"
+                      fill="rgba(15,118,110,0.05)"
+                      stroke="#0F766E"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x="470"
+                      y="72"
+                      textAnchor="middle"
+                      className="fill-slate-800 text-xs font-semibold dark:fill-slate-200"
+                    >
+                      {property.bedrooms > 1 ? "Bedroom 2" : "Study / Lounge"}
+                    </text>
+                    <text
+                      x="470"
+                      y="90"
+                      textAnchor="middle"
+                      className="fill-slate-500 text-[10px]"
+                    >
+                      {Math.round(property.area * 0.18)} sqft
+                    </text>
+                    <rect
+                      x="18"
+                      y="141"
+                      width="175"
+                      height="61"
+                      rx="6"
+                      fill="rgba(217,119,6,0.08)"
+                      stroke="#D97706"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x="105"
+                      y="176"
+                      textAnchor="middle"
+                      className="fill-slate-800 text-xs font-semibold dark:fill-slate-200"
+                    >
+                      Modular Kitchen
+                    </text>
+                    <rect
+                      x="201"
+                      y="141"
+                      width="190"
+                      height="61"
+                      rx="6"
+                      fill="rgba(15,118,110,0.04)"
+                      stroke="#0F766E"
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x="296"
+                      y="176"
+                      textAnchor="middle"
+                      className="fill-slate-800 text-xs font-semibold dark:fill-slate-200"
+                    >
+                      {property.bathrooms} Baths & Utility
+                    </text>
+                    <rect
+                      x="399"
+                      y="141"
+                      width="143"
+                      height="61"
+                      rx="6"
+                      fill="rgba(15,118,110,0.06)"
+                      stroke="#0F766E"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 3"
+                    />
+                    <text
+                      x="470"
+                      y="176"
+                      textAnchor="middle"
+                      className="fill-slate-700 text-xs font-medium dark:fill-slate-300"
+                    >
+                      Balcony / Sit-out
+                    </text>
+                  </svg>
+                </div>
+              </section>
+
+              <section className="rounded-3xl border bg-white p-4 dark:bg-slate-900 sm:p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xl font-bold sm:text-2xl">
+                    Price History
+                  </h2>
+                  {priceHistory.length >= 2 ? (
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
+                      +
+                      {(
+                        ((priceHistory[priceHistory.length - 1].value -
+                          priceHistory[0].value) /
+                          priceHistory[0].value) *
+                        100
+                      ).toFixed(1)}
+                      % in 6 months
+                    </span>
+                  ) : null}
+                </div>
+                {(() => {
+                  const values = priceHistory.map((p) => p.value);
+                  const minVal = Math.min(...values);
+                  const maxVal = Math.max(...values);
+                  const range = Math.max(1, maxVal - minVal);
+                  const pad = range * 0.18;
+                  const yMin = minVal - pad;
+                  const yMax = maxVal + pad;
+                  const ySpan = yMax - yMin;
+
+                  const width = 560;
+                  const height = 200;
+                  const padLeft = 58;
+                  const padRight = 24;
+                  const padTop = 20;
+                  const padBottom = 32;
+                  const plotW = width - padLeft - padRight;
+                  const plotH = height - padTop - padBottom;
+
+                  const coords = priceHistory.map((point, idx) => {
+                    const x =
+                      padLeft +
+                      (idx / Math.max(1, priceHistory.length - 1)) * plotW;
+                    const y =
+                      padTop +
+                      plotH -
+                      ((point.value - yMin) / ySpan) * plotH;
+                    return { ...point, x, y };
+                  });
+
+                  const linePath = coords
+                    .map((c, idx) => `${idx === 0 ? "M" : "L"} ${c.x} ${c.y}`)
+                    .join(" ");
+                  const areaPath = `${linePath} L ${coords[coords.length - 1]?.x ?? padLeft} ${padTop + plotH} L ${coords[0]?.x ?? padLeft} ${padTop + plotH} Z`;
+                  const yTicks = [minVal, (minVal + maxVal) / 2, maxVal];
+
+                  return (
+                    <div className="space-y-3">
+                      <svg
+                        viewBox={`0 0 ${width} ${height}`}
+                        className="h-52 w-full overflow-visible"
+                        role="img"
+                        aria-label="6-month price history trend"
+                      >
+                        <defs>
+                          <linearGradient
+                            id="priceAreaGradient"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop
+                              offset="0%"
+                              stopColor="#0F766E"
+                              stopOpacity="0.22"
+                            />
+                            <stop
+                              offset="100%"
+                              stopColor="#0F766E"
+                              stopOpacity="0.0"
+                            />
+                          </linearGradient>
+                        </defs>
+                        {yTicks.map((tick) => {
+                          const y =
+                            padTop +
+                            plotH -
+                            ((tick - yMin) / ySpan) * plotH;
+                          return (
+                            <g key={tick}>
+                              <line
+                                x1={padLeft}
+                                x2={width - padRight}
+                                y1={y}
+                                y2={y}
+                                stroke="currentColor"
+                                strokeOpacity="0.1"
+                                strokeDasharray="4 4"
+                              />
+                              <text
+                                x={padLeft - 8}
+                                y={y + 4}
+                                textAnchor="end"
+                                className="fill-slate-400 text-[11px]"
+                              >
+                                {formatINRCompact(Math.round(tick))}
+                              </text>
+                            </g>
+                          );
+                        })}
+                        <path d={areaPath} fill="url(#priceAreaGradient)" />
+                        <path
+                          d={linePath}
+                          fill="none"
+                          stroke="#0F766E"
+                          strokeWidth="3"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        {coords.map((point) => (
+                          <g key={point.label}>
+                            <circle
+                              cx={point.x}
+                              cy={point.y}
+                              r="5"
+                              fill="#ffffff"
+                              stroke="#0F766E"
+                              strokeWidth="2.5"
+                            />
+                            <text
+                              x={point.x}
+                              y={point.y - 10}
+                              textAnchor="middle"
+                              className="fill-slate-700 text-[10px] font-semibold dark:fill-slate-200"
+                            >
+                              {formatINRCompact(point.value)}
+                            </text>
+                            <text
+                              x={point.x}
+                              y={height - 8}
+                              textAnchor="middle"
+                              className="fill-slate-400 text-[11px]"
+                            >
+                              {point.label}
+                            </text>
+                          </g>
+                        ))}
+                      </svg>
+                    </div>
+                  );
+                })()}
               </section>
 
               <section>
                 <h2 className="mb-4 text-xl font-bold sm:text-2xl">
                   Similar Properties
                 </h2>
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
                   {similar.map((item) => (
                     <PropertyCard
                       key={item.id}
@@ -836,7 +1330,7 @@ export default function PropertyDetail({
                   />
                   <div>
                     <h3 className="text-lg font-semibold sm:text-xl">
-                      {agent?.name ?? "EstateAI Agent"}
+                      {agent?.name ?? "NestIQ Advisor"}
                     </h3>
                     <p className="text-sm text-slate-500">
                       {agent?.title ?? "Property Specialist"}
@@ -847,23 +1341,35 @@ export default function PropertyDetail({
                   {agent?.bio ??
                     "Reach out for more information, tours, or neighborhood details."}
                 </p>
-                <div className="mt-4 flex gap-2">
+                <div className="mt-4 grid grid-cols-3 gap-2">
                   <a
                     href={`tel:${agent?.phone ?? ""}`}
-                    className="flex-1 rounded-full border border-brand bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-blue-700"
+                    className="rounded-full border border-brand bg-brand px-3 py-2 text-center text-sm font-medium text-white hover:bg-blue-700"
                   >
                     Call
                   </a>
                   <a
                     href={`mailto:${agent?.email ?? ""}`}
-                    className="flex-1 rounded-full border border-brand bg-brand px-4 py-2 text-center text-sm font-medium text-white hover:bg-blue-700"
+                    className="rounded-full border border-brand bg-brand px-3 py-2 text-center text-sm font-medium text-white hover:bg-blue-700"
                   >
                     Email
+                  </a>
+                  <a
+                    href={`https://wa.me/${sanitizePhone(agent?.phone ?? "919840155210")}?text=${encodeURIComponent(`Hi, I'm interested in ${property.title}`)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-3 py-2 text-center text-sm font-medium text-white hover:bg-emerald-700"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    <span>WhatsApp</span>
                   </a>
                 </div>
               </section>
 
-              <section className="overflow-hidden rounded-3xl border bg-white dark:bg-slate-900">
+              <section
+                ref={visitSectionRef}
+                className="overflow-hidden rounded-3xl border bg-white dark:bg-slate-900"
+              >
                 <div className="border-b bg-gradient-to-r from-brand/10 via-blue-500/5 to-transparent px-4 py-4 dark:from-brand/20 dark:via-blue-500/10 sm:px-6">
                   <h3 className="text-lg font-semibold sm:text-xl">
                     Schedule Visit
@@ -1089,6 +1595,24 @@ export default function PropertyDetail({
                     }
                     removeVisitRequest(existingVisit.id);
                     toast.success("Scheduled visit deleted");
+                    const addNotification =
+                      useNotificationStore.getState().addNotification;
+                    addNotification({
+                      title: "Visit Cancelled",
+                      message: `${user?.name ?? "A buyer"} cancelled their visit for ${property.title}.`,
+                      targetRole: "admin",
+                      actorId: user?.id,
+                      link: "/admin",
+                    });
+                    if (property.ownerId && property.ownerId !== user?.id) {
+                      addNotification({
+                        title: "Visit Cancelled",
+                        message: `${user?.name ?? "A buyer"} cancelled their visit for ${property.title}.`,
+                        targetUserId: property.ownerId,
+                        actorId: user?.id,
+                        link: "/seller/dashboard",
+                      });
+                    }
                     setIsEditingVisit(false);
                     const fallback = getEarliestDateTimeFromNow();
                     setSelectedDate(fallback.date);
@@ -1101,72 +1625,150 @@ export default function PropertyDetail({
                 />
               </section>
 
-              <section className="rounded-3xl border bg-white p-4 dark:bg-slate-900 sm:p-6">
-                <h3 className="mb-4 text-lg font-semibold sm:text-xl">
-                  EMI Calculator
-                </h3>
-                <div className="space-y-3">
-                  <div>
-                    <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300">
-                      Loan Amount
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={emiLoanAmount}
-                      onChange={(event) =>
-                        setEmiLoanAmount(Number(event.target.value) || 0)
-                      }
-                      className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
+              {property.status === "for-rent" || property.status === "rented" ? (
+                <section className="rounded-3xl border bg-white p-4 dark:bg-slate-900 sm:p-6">
+                  <h3 className="mb-4 text-lg font-semibold sm:text-xl">
+                    Rent & Deposit Breakdown
+                  </h3>
+                  <div className="space-y-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Monthly Rent</span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {formatINR(property.price)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">
+                        Security Deposit (5 mo)
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {formatINR(
+                          property.securityDeposit ?? property.price * 5,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">
+                        Monthly Maintenance
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {formatINR(property.maintenance ?? 3000)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="mt-4 rounded-2xl bg-emerald-50 p-4 dark:bg-emerald-950/30">
+                    <p className="text-sm text-emerald-700 dark:text-emerald-300">
+                      Estimated Move-in Total
+                    </p>
+                    <p className="mt-1 text-2xl font-black text-emerald-700 dark:text-emerald-200 sm:text-3xl">
+                      {formatINR(
+                        property.price +
+                          (property.securityDeposit ?? property.price * 5) +
+                          (property.maintenance ?? 3000),
+                      )}
+                    </p>
+                  </div>
+                </section>
+              ) : (
+                <section className="rounded-3xl border bg-white p-4 dark:bg-slate-900 sm:p-6">
+                  <h3 className="mb-4 text-lg font-semibold sm:text-xl">
+                    EMI Calculator
+                  </h3>
+                  <div className="space-y-3">
                     <div>
                       <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300">
-                        Interest (% p.a.)
+                        Loan Amount
                       </label>
                       <input
                         type="number"
                         min={0}
-                        step="0.1"
-                        value={emiRate}
+                        value={emiLoanAmount}
                         onChange={(event) =>
-                          setEmiRate(Number(event.target.value) || 0)
+                          setEmiLoanAmount(Number(event.target.value) || 0)
                         }
                         className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </div>
-                    <div>
-                      <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300">
-                        Tenure (Years)
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={emiTenureYears}
-                        onChange={(event) =>
-                          setEmiTenureYears(
-                            Math.max(1, Number(event.target.value) || 1),
-                          )
-                        }
-                        className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                      />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300">
+                          Interest (% p.a.)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.1"
+                          value={emiRate}
+                          onChange={(event) =>
+                            setEmiRate(Number(event.target.value) || 0)
+                          }
+                          className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-sm font-medium text-slate-600 dark:text-slate-300">
+                          Tenure (Years)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={emiTenureYears}
+                          onChange={(event) =>
+                            setEmiTenureYears(
+                              Math.max(1, Number(event.target.value) || 1),
+                            )
+                          }
+                          className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        />
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="mt-4 rounded-2xl bg-brand/10 p-4">
-                  <p className="text-sm text-slate-600 dark:text-slate-300">
-                    Estimated Monthly EMI
-                  </p>
-                  <p className="mt-1 text-2xl font-black text-brand sm:text-3xl">
-                    {formatINR(Math.round(emiMonthly))}
-                  </p>
-                </div>
-              </section>
+                  <div className="mt-4 rounded-2xl bg-brand/10 p-4">
+                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                      Estimated Monthly EMI
+                    </p>
+                    <p className="mt-1 text-2xl font-black text-brand sm:text-3xl">
+                      {formatINR(Math.round(emiMonthly))}
+                    </p>
+                  </div>
+                </section>
+              )}
             </aside>
           </div>
         </div>
-      </div>
+      </motion.div>
+      {!isModal ? (
+        <div className="fixed bottom-16 left-0 right-0 z-[1050] border-t border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 lg:hidden">
+          <div className="mx-auto grid max-w-md grid-cols-3 gap-2">
+            <a
+              href={`tel:${agent?.phone ?? ""}`}
+              className="inline-flex items-center justify-center gap-1.5 rounded-full border border-brand bg-white px-3 py-2 text-xs font-semibold text-brand dark:bg-slate-900"
+            >
+              <Phone className="h-3.5 w-3.5" />
+              Call
+            </a>
+            <a
+              href={`https://wa.me/${sanitizePhone(agent?.phone ?? "919840155210")}?text=${encodeURIComponent(`Hi, I'm interested in ${property.title}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-600 px-3 py-2 text-xs font-semibold text-white"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={() =>
+                visitSectionRef.current?.scrollIntoView({ behavior: "smooth" })
+              }
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-brand px-3 py-2 text-xs font-semibold text-white"
+            >
+              <CalendarCheck className="h-3.5 w-3.5" />
+              Book Visit
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

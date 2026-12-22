@@ -14,12 +14,16 @@ export function formatINR(amount: number) {
 }
 
 export function formatINRCompact(amount: number) {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    notation: "compact",
-    maximumFractionDigits: amount >= 10000000 ? 2 : 1,
-  }).format(amount);
+  if (amount >= 10000000) {
+    return `₹${(amount / 10000000).toFixed(2).replace(/\.00$/, "")} Cr`;
+  }
+  if (amount >= 100000) {
+    return `₹${(amount / 100000).toFixed(1).replace(/\.0$/, "")} L`;
+  }
+  if (amount >= 1000) {
+    return `₹${Math.round(amount / 1000)}K`;
+  }
+  return `₹${amount.toLocaleString("en-IN")}`;
 }
 
 export function formatPriceWithUnitINR(

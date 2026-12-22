@@ -47,56 +47,83 @@ export default function PropertyTable() {
       </div>
       <div className="overflow-x-auto">
         <table className="min-w-full text-left text-sm">
-          <thead className="text-slate-500">
+          <thead className="border-b text-xs uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="py-3 pr-3">Thumbnail</th>
-              <th className="py-3 pr-3">Title</th>
-              <th className="py-3 pr-3">City</th>
-              <th className="py-3 pr-3">Type</th>
-              <th className="py-3 pr-3">Price</th>
-              <th className="py-3 pr-3">Status</th>
-              <th className="py-3 pr-3">Created</th>
-              <th className="py-3 pr-3">Actions</th>
+              <th className="whitespace-nowrap py-3 pr-4">Property</th>
+              <th className="whitespace-nowrap py-3 pr-4">City</th>
+              <th className="whitespace-nowrap py-3 pr-4">Type</th>
+              <th className="whitespace-nowrap py-3 pr-4">Price</th>
+              <th className="whitespace-nowrap py-3 pr-4">Status</th>
+              <th className="whitespace-nowrap py-3 pr-4">Created</th>
+              <th className="whitespace-nowrap py-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="divide-y">
             {current.map((property) => (
-              <tr key={property.id} className="border-t">
-                <td className="py-3 pr-3">
-                  <img
-                    src={property.images[0]}
-                    alt={property.title}
-                    className="h-14 w-20 rounded-xl object-cover"
-                  />
+              <tr
+                key={property.id}
+                className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+              >
+                <td className="py-3 pr-4">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={property.images[0]}
+                      alt={property.title}
+                      className="h-12 w-16 shrink-0 rounded-xl object-cover bg-slate-200"
+                    />
+                    <div className="min-w-0">
+                      <p className="max-w-[220px] truncate font-semibold text-slate-900 dark:text-slate-100">
+                        {property.title}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        {property.neighborhood}
+                      </p>
+                    </div>
+                  </div>
                 </td>
-                <td className="py-3 pr-3 font-medium">{property.title}</td>
-                <td className="py-3 pr-3">{property.city}</td>
-                <td className="py-3 pr-3 capitalize">{property.type}</td>
-                <td className="py-3 pr-3">
+                <td className="whitespace-nowrap py-3 pr-4 text-slate-700 dark:text-slate-300">
+                  {property.city}
+                </td>
+                <td className="whitespace-nowrap py-3 pr-4 capitalize text-slate-700 dark:text-slate-300">
+                  {property.type}
+                </td>
+                <td className="whitespace-nowrap py-3 pr-4 font-semibold text-slate-900 dark:text-white">
                   {formatPriceWithUnitINR(property.price, property.priceUnit)}
                 </td>
-                <td className="py-3 pr-3 capitalize">
-                  {property.status.replace("-", " ")}
+                <td className="whitespace-nowrap py-3 pr-4">
+                  <span
+                    className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
+                      property.status === "for-rent"
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                        : "bg-brand/10 text-brand dark:bg-brand/25 dark:text-brand-300"
+                    }`}
+                  >
+                    {property.status.replace("-", " ")}
+                  </span>
                 </td>
-                <td className="py-3 pr-3">
+                <td className="whitespace-nowrap py-3 pr-4 text-xs text-slate-500">
                   {format(new Date(property.createdAt), "MMM d, yyyy")}
                 </td>
-                <td className="py-3 pr-3">
-                  <div className="flex gap-2">
+                <td className="whitespace-nowrap py-3 text-right">
+                  <div className="inline-flex items-center justify-end gap-2">
                     <button
+                      type="button"
                       onClick={() => setEditing(property)}
-                      className="rounded-full border px-3 py-1 text-xs"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-brand hover:text-brand dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
-                      <Edit2 className="inline h-3 w-3" /> Edit
+                      <Edit2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Edit</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         if (confirm("Delete this property?"))
                           deleteProperty(property.id);
                       }}
-                      className="rounded-full border px-3 py-1 text-xs text-red-500"
+                      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/50 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/30"
                     >
-                      <Trash2 className="inline h-3 w-3" /> Delete
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>Delete</span>
                     </button>
                   </div>
                 </td>

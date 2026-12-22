@@ -22,6 +22,7 @@
     "@radix-ui/react-tooltip": "^1.1.6",
     "clsx": "^2.1.1",
     "date-fns": "^3.6.0",
+    "firebase": "^13.5.1",
     "framer-motion": "^11.11.17",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.462.0",

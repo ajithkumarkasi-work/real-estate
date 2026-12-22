@@ -20,6 +20,7 @@ export default function MobileNav() {
   const { isOpen, messages } = useChatStore();
   const unread = !isOpen && messages.length > 0;
   const isPropertyRoute = location.pathname.startsWith("/property/");
+  const isAdminRoute = location.pathname.startsWith("/admin");
 
   useEffect(() => {
     const isKnownTab = items.some((item) => item.to === location.pathname);
@@ -45,6 +46,10 @@ export default function MobileNav() {
 
     return "/";
   }, [isPropertyRoute, location.state]);
+
+  if (isAdminRoute) {
+    return null;
+  }
 
   return (
     <nav className="fixed inset-x-0 bottom-0 z-[1200] border-t bg-white/95 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] backdrop-blur dark:bg-slate-950/95 lg:hidden">

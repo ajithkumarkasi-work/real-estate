@@ -1,4 +1,4 @@
-import { Search, X } from "lucide-react";
+import { ChevronDown, Search, X } from "lucide-react";
 
 import { usePropertyStore } from "@/store/propertyStore";
 import type { PropertyType } from "@/types/property";
@@ -49,6 +49,9 @@ export default function PropertyFilters({ onClose }: PropertyFiltersProps) {
     ? filters.query
     : "";
   const resultCount = properties.filter((property) => {
+    if ((property.approvalStatus ?? "approved") !== "approved") return false;
+    if (property.status === "sold" || property.status === "rented")
+      return false;
     const matchesQuery =
       !filters.query ||
       [
@@ -92,6 +95,9 @@ export default function PropertyFilters({ onClose }: PropertyFiltersProps) {
   const toggleType = (value: PropertyType) => {
     setFilters({ type: filters.type === value ? "" : value });
   };
+
+  const selectClassName =
+    "w-full appearance-none rounded-2xl border border-slate-200 bg-white py-2 pl-3 pr-9 text-sm text-slate-900 transition-colors hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:hover:border-slate-600";
 
   return (
     <aside className="space-y-6 rounded-3xl border bg-white p-5 dark:bg-slate-900">
@@ -175,35 +181,41 @@ export default function PropertyFilters({ onClose }: PropertyFiltersProps) {
         <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
           City
         </label>
-        <select
-          value={filters.city}
-          onChange={(event) => setFilters({ city: event.target.value })}
-          className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-        >
-          {cities.map((city) => (
-            <option key={city || "all"} value={city}>
-              {city || "All Cities"}
-            </option>
-          ))}
-        </select>
+        <div className="relative">
+          <select
+            value={filters.city}
+            onChange={(event) => setFilters({ city: event.target.value })}
+            className={selectClassName}
+          >
+            {cities.map((city) => (
+              <option key={city || "all"} value={city}>
+                {city || "All Cities"}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        </div>
       </div>
 
       <div>
         <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
           Neighborhood
         </label>
-        <select
-          value={selectedNeighborhood}
-          onChange={(event) => setFilters({ query: event.target.value })}
-          className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-        >
-          <option value="">All Neighborhoods</option>
-          {neighborhoods.map((neighborhood) => (
-            <option key={neighborhood} value={neighborhood}>
-              {neighborhood}
-            </option>
-          ))}
-        </select>
+        <div className="relative">
+          <select
+            value={selectedNeighborhood}
+            onChange={(event) => setFilters({ query: event.target.value })}
+            className={selectClassName}
+          >
+            <option value="">All Neighborhoods</option>
+            {neighborhoods.map((neighborhood) => (
+              <option key={neighborhood} value={neighborhood}>
+                {neighborhood}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -211,27 +223,78 @@ export default function PropertyFilters({ onClose }: PropertyFiltersProps) {
           <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
             Min Price
           </label>
-          <input
-            type="number"
-            value={filters.minPrice}
-            onChange={(event) =>
-              setFilters({ minPrice: Number(event.target.value) })
-            }
-            className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
+          <div className="relative">
+            <select
+              value={filters.minPrice}
+              onChange={(event) =>
+                setFilters({ minPrice: Number(event.target.value) })
+              }
+              className={selectClassName}
+            >
+            <option value={0}>No Min</option>
+            {filters.status === "for-rent" ? (
+              <>
+                <option value={15000}>₹15K/mo</option>
+                <option value={25000}>₹25K/mo</option>
+                <option value={35000}>₹35K/mo</option>
+                <option value={50000}>₹50K/mo</option>
+                <option value={75000}>₹75K/mo</option>
+                <option value={100000}>₹1L/mo</option>
+              </>
+            ) : (
+              <>
+                <option value={10000}>₹10K</option>
+                <option value={25000}>₹25K</option>
+                <option value={50000}>₹50K</option>
+                <option value={100000}>₹1L</option>
+                <option value={2500000}>₹25L</option>
+                <option value={5000000}>₹50L</option>
+                <option value={10000000}>₹1Cr</option>
+                <option value={20000000}>₹2Cr</option>
+                <option value={30000000}>₹3Cr</option>
+              </>
+            )}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
         </div>
         <div>
           <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
             Max Price
           </label>
-          <input
-            type="number"
-            value={filters.maxPrice}
-            onChange={(event) =>
-              setFilters({ maxPrice: Number(event.target.value) })
-            }
-            className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          />
+          <div className="relative">
+            <select
+              value={filters.maxPrice}
+              onChange={(event) =>
+                setFilters({ maxPrice: Number(event.target.value) })
+              }
+              className={selectClassName}
+            >
+            {filters.status === "for-rent" ? (
+              <>
+                <option value={25000}>₹25K/mo</option>
+                <option value={40000}>₹40K/mo</option>
+                <option value={60000}>₹60K/mo</option>
+                <option value={100000}>₹1L/mo</option>
+                <option value={150000}>₹1.5L/mo</option>
+                <option value={100000000}>No Max</option>
+              </>
+            ) : (
+              <>
+                <option value={50000}>₹50K</option>
+                <option value={100000}>₹1L</option>
+                <option value={250000}>₹2.5L</option>
+                <option value={5000000}>₹50L</option>
+                <option value={10000000}>₹1Cr</option>
+                <option value={20000000}>₹2Cr</option>
+                <option value={30000000}>₹3Cr</option>
+                <option value={50000000}>₹5Cr</option>
+                <option value={100000000}>₹10Cr (No Max)</option>
+              </>
+            )}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
         </div>
       </div>
 
@@ -296,18 +359,21 @@ export default function PropertyFilters({ onClose }: PropertyFiltersProps) {
         <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
           Sort By
         </label>
-        <select
-          value={filters.sortBy}
-          onChange={(event) =>
-            setFilters({ sortBy: event.target.value as typeof filters.sortBy })
-          }
-          className="w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-        >
-          <option value="newest">Newest</option>
-          <option value="price-asc">Price Low-High</option>
-          <option value="price-desc">Price High-Low</option>
-          <option value="popular">Most Popular</option>
-        </select>
+        <div className="relative">
+          <select
+            value={filters.sortBy}
+            onChange={(event) =>
+              setFilters({ sortBy: event.target.value as typeof filters.sortBy })
+            }
+            className={selectClassName}
+          >
+            <option value="newest">Newest</option>
+            <option value="price-asc">Price Low-High</option>
+            <option value="price-desc">Price High-Low</option>
+            <option value="popular">Most Popular</option>
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        </div>
       </div>
 
       <div className="flex items-center justify-between gap-3 border-t pt-4">

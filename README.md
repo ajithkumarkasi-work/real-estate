@@ -5,11 +5,17 @@ Real estate platform built with React, Vite, TypeScript, Tailwind CSS, Zustand, 
 ## Development
 
 1. Copy `.env.example` to `.env.local`
-2. Add `VITE_OPENAI_API_KEY` and `VITE_MAPBOX_TOKEN`
-3. Install dependencies with `npm install`
-4. Start the app with `npm run dev`
+2. Add `VITE_MAPBOX_TOKEN`
+3. Set `OPENAI_API_KEY` as a server-side environment variable in your hosting provider dashboard
+4. Restrict your Mapbox token by allowed URL origins in the Mapbox dashboard
+5. Install dependencies with `npm install`
+6. Start the app with `npm run dev`
+
+The chat endpoint is implemented at `api/chat.ts` and requires serverless function support.
 
 ## Deploy with GitHub Actions (GitHub Pages)
+
+GitHub Pages is static-only and cannot execute `api/chat.ts`. The UI will still build, but AI chat responses require a platform that supports serverless functions (for example Vercel, Netlify, or Cloudflare Pages).
 
 1. Push the repository to GitHub.
 2. In GitHub, open `Settings` -> `Pages`.

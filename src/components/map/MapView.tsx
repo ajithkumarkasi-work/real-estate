@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import L from "leaflet";
 import {
@@ -17,8 +17,11 @@ import MapPopup from "./MapPopup";
 interface MapViewProps {
   properties: Property[];
   selectedId?: string;
+  hoveredId?: string;
+  selectedCity?: string;
   onSelect: (id: string | null) => void;
   onMarkerSelect?: (id: string) => void;
+  onClusterSelect?: (city: string) => void;
 }
 
 interface Bounds {
@@ -53,24 +56,50 @@ function getBoundsFromProperties(properties: Property[]): Bounds | null {
   };
 }
 
-function createPriceIcon(property: Property, isSelected: boolean) {
+function createPriceIcon(
+  property: Property,
+  isSelected: boolean,
+  isHovered: boolean,
+) {
   const label = formatPriceWithUnitINR(property.price, property.priceUnit);
-  const background = isSelected ? "#1B4FFF" : "#ffffff";
-  const color = isSelected ? "#ffffff" : "#0f172a";
-  const border = isSelected ? "none" : "1px solid rgba(15,23,42,0.12)";
+  const dotColor =
+    isSelected || isHovered
+      ? "#ffffff"
+      : property.status === "for-rent"
+        ? "#10B981"
+        : "#0F766E";
 
   return L.divIcon({
     className: "property-price-marker",
-    html: `<div style="background:${background};color:${color};padding:6px 10px;border-radius:999px;font-size:12px;font-weight:700;box-shadow:0 6px 18px rgba(15,23,42,0.25);border:${border};white-space:nowrap;">${label}</div>`,
-    iconSize: [92, 34],
-    iconAnchor: [46, 17],
+    html: `<div class="map-price-pin ${isSelected ? "map-price-pin--selected" : isHovered ? "map-price-pin--hovered" : ""}"><span class="map-price-pin__dot" style="background:${dotColor};"></span><span>${label}</span></div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
   });
 }
 
-function FitBoundsController({ bounds }: { bounds: Bounds | null }) {
+function createClusterIcon(city: string, count: number) {
+  return L.divIcon({
+    className: "property-price-marker",
+    html: `<div class="map-cluster-pin"><span>${city}</span><span class="map-cluster-pin__count">${count}</span></div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
+
+function FitBoundsController({
+  bounds,
+  selectedCity,
+}: {
+  bounds: Bounds | null;
+  selectedCity?: string;
+}) {
   const map = useMap();
 
   useEffect(() => {
+    if (!selectedCity) {
+      map.setView([20.5937, 78.9629], 5, { animate: true });
+      return;
+    }
     if (!bounds) return;
 
     map.fitBounds(
@@ -84,18 +113,62 @@ function FitBoundsController({ bounds }: { bounds: Bounds | null }) {
         animate: true,
       },
     );
-  }, [bounds, map]);
+  }, [bounds, map, selectedCity]);
+
+  return null;
+}
+
+function SelectedPropertyFlyTo({
+  properties,
+  selectedId,
+}: {
+  properties: Property[];
+  selectedId?: string;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const target = properties.find((p) => p.id === selectedId);
+    if (
+      !target ||
+      !Number.isFinite(target.coordinates?.lat) ||
+      !Number.isFinite(target.coordinates?.lng)
+    ) {
+      return;
+    }
+
+    const currentZoom = map.getZoom();
+    const nextZoom = Number.isFinite(currentZoom)
+      ? Math.max(currentZoom, 12)
+      : 12;
+
+    map.whenReady(() => {
+      try {
+        map.flyTo(
+          [target.coordinates.lat, target.coordinates.lng],
+          nextZoom,
+          { duration: 0.6 },
+        );
+      } catch {
+        // Ignore flyTo if map container is currently hidden/unmounted
+      }
+    });
+  }, [map, properties, selectedId]);
 
   return null;
 }
 
 function DeselectOnMapClick({
   onSelect,
+  onZoomChange,
 }: {
   onSelect: (id: string | null) => void;
+  onZoomChange: (zoom: number) => void;
 }) {
-  useMapEvents({
+  const map = useMapEvents({
     click: () => onSelect(null),
+    zoomend: () => onZoomChange(map.getZoom()),
   });
 
   return null;
@@ -104,13 +177,46 @@ function DeselectOnMapClick({
 export default function MapView({
   properties,
   selectedId,
+  hoveredId,
+  selectedCity,
   onSelect,
   onMarkerSelect,
+  onClusterSelect,
 }: MapViewProps) {
-  const bounds = useMemo(
-    () => getBoundsFromProperties(properties),
+  const [zoom, setZoom] = useState(5);
+  const validProperties = useMemo(
+    () =>
+      properties.filter(
+        (p) =>
+          Number.isFinite(p.coordinates?.lat) &&
+          Number.isFinite(p.coordinates?.lng),
+      ),
     [properties],
   );
+  const bounds = useMemo(
+    () => getBoundsFromProperties(validProperties),
+    [validProperties],
+  );
+
+  const cityClusters = useMemo(() => {
+    const groups = new Map<string, Property[]>();
+    for (const property of validProperties) {
+      const list = groups.get(property.city) ?? [];
+      list.push(property);
+      groups.set(property.city, list);
+    }
+    return Array.from(groups.entries()).map(([city, items]) => {
+      const avgLat =
+        items.reduce((sum, item) => sum + item.coordinates.lat, 0) /
+        items.length;
+      const avgLng =
+        items.reduce((sum, item) => sum + item.coordinates.lng, 0) /
+        items.length;
+      return { city, items, lat: avgLat, lng: avgLng };
+    });
+  }, [validProperties]);
+
+  const showClusters = zoom < 9 && !selectedCity && validProperties.length > 1;
 
   if (!properties.length) {
     return (
@@ -120,40 +226,124 @@ export default function MapView({
     );
   }
 
+  const mapboxToken = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined;
+  const hasMapbox =
+    Boolean(mapboxToken) && mapboxToken !== "your_mapbox_token_here";
+
   return (
-    <div className="h-full min-h-[520px] overflow-hidden rounded-3xl border">
+    <div className="h-full min-h-[520px] w-full overflow-hidden rounded-3xl border">
       <MapContainer
         center={[20.5937, 78.9629]}
         zoom={5}
         className="h-full w-full"
+        style={{ height: "100%", minHeight: "520px", width: "100%" }}
         zoomControl={true}
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        {hasMapbox ? (
+          <TileLayer
+            attribution='&copy; <a href="https://www.mapbox.com/about/maps/">Mapbox</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            url={`https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/512/{z}/{x}/{y}@2x?access_token=${mapboxToken}`}
+            tileSize={512}
+            zoomOffset={-1}
+          />
+        ) : (
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+        )}
+        <FitBoundsController bounds={bounds} selectedCity={selectedCity} />
+        <SelectedPropertyFlyTo
+          properties={validProperties}
+          selectedId={selectedId}
         />
-        <FitBoundsController bounds={bounds} />
-        <DeselectOnMapClick onSelect={onSelect} />
-        {properties.map((property) => (
-          <Marker
-            key={property.id}
-            position={[property.coordinates.lat, property.coordinates.lng]}
-            icon={createPriceIcon(property, selectedId === property.id)}
-            eventHandlers={{
-              click: (event) => {
-                event.originalEvent.stopPropagation();
-                onSelect(property.id);
-                onMarkerSelect?.(property.id);
-              },
-            }}
-          >
-            {selectedId === property.id ? (
-              <Popup closeButton={false} closeOnClick={false}>
-                <MapPopup property={property} onClose={() => onSelect(null)} />
-              </Popup>
-            ) : null}
-          </Marker>
-        ))}
+        <DeselectOnMapClick onSelect={onSelect} onZoomChange={setZoom} />
+        {showClusters
+          ? cityClusters.map((cluster) =>
+              cluster.items.length > 1 ? (
+                <Marker
+                  key={`cluster-${cluster.city}`}
+                  position={[cluster.lat, cluster.lng]}
+                  icon={createClusterIcon(cluster.city, cluster.items.length)}
+                  eventHandlers={{
+                    click: (event) => {
+                      event.originalEvent.stopPropagation();
+                      onClusterSelect?.(cluster.city);
+                    },
+                  }}
+                />
+              ) : (
+                <Marker
+                  key={cluster.items[0].id}
+                  position={[
+                    cluster.items[0].coordinates.lat,
+                    cluster.items[0].coordinates.lng,
+                  ]}
+                  icon={createPriceIcon(
+                    cluster.items[0],
+                    selectedId === cluster.items[0].id,
+                    hoveredId === cluster.items[0].id,
+                  )}
+                  zIndexOffset={
+                    selectedId === cluster.items[0].id
+                      ? 1000
+                      : hoveredId === cluster.items[0].id
+                        ? 900
+                        : 0
+                  }
+                  eventHandlers={{
+                    click: (event) => {
+                      event.originalEvent.stopPropagation();
+                      onSelect(cluster.items[0].id);
+                      onMarkerSelect?.(cluster.items[0].id);
+                    },
+                  }}
+                >
+                  {selectedId === cluster.items[0].id ? (
+                    <Popup closeButton={false} closeOnClick={false}>
+                      <MapPopup
+                        property={cluster.items[0]}
+                        onClose={() => onSelect(null)}
+                      />
+                    </Popup>
+                  ) : null}
+                </Marker>
+              ),
+            )
+          : validProperties.map((property) => (
+              <Marker
+                key={property.id}
+                position={[property.coordinates.lat, property.coordinates.lng]}
+                icon={createPriceIcon(
+                  property,
+                  selectedId === property.id,
+                  hoveredId === property.id,
+                )}
+                zIndexOffset={
+                  selectedId === property.id
+                    ? 1000
+                    : hoveredId === property.id
+                      ? 900
+                      : 0
+                }
+                eventHandlers={{
+                  click: (event) => {
+                    event.originalEvent.stopPropagation();
+                    onSelect(property.id);
+                    onMarkerSelect?.(property.id);
+                  },
+                }}
+              >
+                {selectedId === property.id ? (
+                  <Popup closeButton={false} closeOnClick={false}>
+                    <MapPopup
+                      property={property}
+                      onClose={() => onSelect(null)}
+                    />
+                  </Popup>
+                ) : null}
+              </Marker>
+            ))}
       </MapContainer>
     </div>
   );

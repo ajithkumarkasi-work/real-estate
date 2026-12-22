@@ -21,40 +21,60 @@ import PropertyDetail from "@/pages/PropertyDetail";
 import Favorites from "@/pages/Favorites";
 import Dashboard from "@/pages/Dashboard";
 import Admin from "@/pages/Admin";
+import SellerDashboard from "@/pages/SellerDashboard";
 import Login from "@/pages/Login";
 import NotFound from "@/pages/NotFound";
 import { useAuthStore } from "@/store/authStore";
+import { useNotificationStore } from "@/store/notificationStore";
+import { usePropertyStore } from "@/store/propertyStore";
 
 function AppLayout() {
   const location = useLocation();
-  const state = location.state as
-    | { backgroundLocation?: Location; promotedFromModal?: boolean }
-    | undefined;
-  const backgroundLocation = state?.backgroundLocation;
-  const promotedFromModal = Boolean(state?.promotedFromModal);
-  const layoutLocation = backgroundLocation ?? location;
-  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
-  const isLoginPage = layoutLocation.pathname === "/login";
+  const { isAuthenticated, user } = useAuthStore();
+  const isAdmin = isAuthenticated && user?.role === "admin";
+  const isLoginPage = location.pathname === "/login";
   const showShell = isAuthenticated || !isLoginPage;
-  const showFooter = showShell && layoutLocation.pathname !== "/map";
+  const showFooter = showShell && location.pathname !== "/map";
+
+  useEffect(() => {
+    const unsubProps = usePropertyStore.getState().startRealtimeSync();
+    const unsubAuth = useAuthStore.getState().startRealtimeSync();
+    const unsubNotif = useNotificationStore.getState().startRealtimeSync();
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "auth") {
+        useAuthStore.persist.rehydrate();
+      } else if (event.key === "nestiq-properties") {
+        usePropertyStore.persist.rehydrate();
+      } else if (event.key === "nestiq-notifications") {
+        useNotificationStore.persist.rehydrate();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      unsubProps();
+      unsubAuth();
+      unsubNotif();
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (window.innerWidth > 1024) return;
-    if (promotedFromModal) return;
     window.scrollTo({ top: 0, behavior: "auto" });
-  }, [layoutLocation.pathname, layoutLocation.search, promotedFromModal]);
+  }, [location.pathname, location.search]);
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 dark:bg-slate-950">
       {showShell ? <Header /> : null}
       <main className="relative flex-1 pb-24 lg:pb-0">
-        <Routes location={layoutLocation}>
+        <Routes location={location}>
           <Route
             path="/"
             element={
               <AuthGuard>
-                <Home />
+                {isAdmin ? <Navigate to="/admin" replace /> : <Home />}
               </AuthGuard>
             }
           />
@@ -99,6 +119,14 @@ function AppLayout() {
             }
           />
           <Route
+            path="/seller/*"
+            element={
+              <AuthGuard>
+                <SellerDashboard />
+              </AuthGuard>
+            }
+          />
+          <Route
             path="/admin"
             element={
               <AuthGuard requireAdmin>
@@ -106,9 +134,16 @@ function AppLayout() {
               </AuthGuard>
             }
           />
+          <Route path="/admin/login" element={<Login />} />
           <Route
             path="/login"
-            element={isAuthenticated ? <Navigate to="/" replace /> : <Login />}
+            element={
+              isAuthenticated ? (
+                <Navigate to={isAdmin ? "/admin" : "/"} replace />
+              ) : (
+                <Login />
+              )
+            }
           />
           <Route path="/404" element={<NotFound />} />
           <Route
@@ -118,18 +153,6 @@ function AppLayout() {
             }
           />
         </Routes>
-        {backgroundLocation ? (
-          <Routes>
-            <Route
-              path="/property/:id"
-              element={
-                <AuthGuard>
-                  <PropertyDetail isModal />
-                </AuthGuard>
-              }
-            />
-          </Routes>
-        ) : null}
       </main>
       {showFooter ? <Footer /> : null}
       {showShell ? <MobileNav /> : null}

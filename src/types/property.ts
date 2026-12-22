@@ -7,6 +7,8 @@ export type PropertyType =
   | "townhouse";
 export type PropertyStatus = "for-sale" | "for-rent" | "sold" | "rented";
 
+export type ApprovalStatus = "approved" | "pending" | "rejected";
+
 export interface Property {
   id: string;
   title: string;
@@ -26,9 +28,21 @@ export interface Property {
   coordinates: { lat: number; lng: number };
   amenities: string[];
   agentId: string;
+  ownerId?: string;
+  approvalStatus?: ApprovalStatus;
+  rejectionReason?: string;
+  verified?: boolean;
   featured: boolean;
   createdAt: string;
   views: number;
+  reraId?: string;
+  approval?: string;
+  furnishing?: "Fully Furnished" | "Semi-Furnished" | "Unfurnished";
+  parking?: string;
+  facing?: "East" | "North" | "North-East" | "West" | "South";
+  securityDeposit?: number;
+  maintenance?: number;
+  priceHistory?: Array<{ month: string; price: number }>;
 }
 
 export interface PropertyFilters {

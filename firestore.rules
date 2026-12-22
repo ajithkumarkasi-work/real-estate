@@ -1,0 +1,447 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: properties
+    // Document ID: {propertyId}
+    // Fields:
+    //   - id: string (required, immutable, must match propertyId, 1..128 chars)
+    //   - title: string (required, 3..200 chars)
+    //   - description: string (required, 10..5000 chars)
+    //   - type: string (required, enum: apartment|house|villa|studio|penthouse|townhouse)
+    //   - status: string (required, enum: for-sale|for-rent|sold|rented)
+    //   - price: number (required, > 0 and <= 100000000000)
+    //   - priceUnit: string (required, enum: month|total)
+    //   - bedrooms: number (required, 0..50)
+    //   - bathrooms: number (required, 0..50)
+    //   - area: number (required, > 0 and <= 1000000)
+    //   - yearBuilt: number (required, 1800..2100)
+    //   - images: list (required, max 20 items)
+    //   - address: string (required, 3..300 chars)
+    //   - city: string (required, 2..100 chars)
+    //   - neighborhood: string (required, 2..100 chars)
+    //   - coordinates: map (required, keys: lat [-90..90], lng [-180..180])
+    //   - amenities: list (required, max 50 items)
+    //   - agentId: string (required, 1..128 chars)
+    //   - ownerId: string (optional, immutable, 1..128 chars; required == auth.uid on seller create)
+    //   - approvalStatus: string (optional, enum: approved|pending|rejected)
+    //   - rejectionReason: string (optional, admin-only, 0..1000 chars)
+    //   - verified: bool (optional, admin-only)
+    //   - featured: bool (required, admin-only to set true)
+    //   - createdAt: string (required, immutable, ISO date/datetime string)
+    //   - views: number (required, immutable for non-admin, 0..100000000)
+    //   - reraId: string (optional, 1..100 chars)
+    //   - approval: string (optional, 1..200 chars)
+    //   - furnishing: string (optional, enum: Fully Furnished|Semi-Furnished|Unfurnished)
+    //   - parking: string (optional, 1..100 chars)
+    //   - facing: string (optional, enum: East|North|North-East|West|South)
+    //   - securityDeposit: number (optional, 0..1000000000)
+    //   - maintenance: number (optional, 0..10000000)
+    //   - priceHistory: list (optional, max 60 items)
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields:
+    //   - id: string (required, immutable, must match userId, 1..128 chars)
+    //   - name: string (required, 1..100 chars)
+    //   - email: string (required, valid email, 5..254 chars)
+    //   - role: string (required, enum: user|seller|admin; non-admins cannot set admin)
+    //   - isSeller: bool (optional)
+    //   - sellerProfile: map (optional, keys: phone, city, sellerType, agencyName, bio, reraAgentId, verifiedSeller)
+    //   - accountStatus: string (optional, immutable for non-admin, enum: active|suspended)
+    //   - joinedAt: string (optional, immutable, ISO date/datetime string)
+    //   - avatar: string (optional, valid http/https URL, <= 2048 chars)
+    //
+    // Collection: visits
+    // Document ID: {visitId}
+    // Fields:
+    //   - id: string (required, immutable, must match visitId, 1..128 chars)
+    //   - propertyId: string (required, immutable, 1..128 chars, must reference existing property on create)
+    //   - date: string (required, ISO date/datetime string)
+    //   - time: string (required, 1..40 chars)
+    //   - name: string (required, 1..100 chars)
+    //   - email: string (required, immutable, valid email, must match auth.token.email on non-admin create)
+    //   - phone: string (required, 7..25 chars)
+    //   - message: string (required, 0..2000 chars)
+    //   - createdAt: string (required, immutable, ISO date/datetime string)
+    //   - status: string (optional, enum: pending|confirmed|completed|cancelled)
+    //   - leadStatus: string (optional, enum: New|Contacted|Visit Done|Closed)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isAuthenticated() &&
+        (!userDocExists() ||
+         !('accountStatus' in getUserData()) ||
+         getUserData().accountStatus == 'active');
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        (request.auth.token.keys().hasAny(['role']) && request.auth.token.role == 'admin') ||
+        (userDocExists() &&
+         getUserData().role == 'admin' &&
+         (!('accountStatus' in getUserData()) || getUserData().accountStatus == 'active'))
+      );
+    }
+
+    function isSeller() {
+      return isAuthenticated() && (
+        isAdmin() ||
+        (userDocExists() &&
+         (getUserData().role == 'seller' ||
+          (('isSeller' in getUserData()) && getUserData().isSeller == true)) &&
+         (!('accountStatus' in getUserData()) || getUserData().accountStatus == 'active'))
+      );
+    }
+
+    function isPropertyOwner(propertyId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/properties/$(propertyId)) &&
+        ('ownerId' in get(/databases/$(database)/documents/properties/$(propertyId)).data) &&
+        get(/databases/$(database)/documents/properties/$(propertyId)).data.ownerId == request.auth.uid;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        isValidString(request.resource.data[field], minLen, maxLen);
+    }
+
+    function isValidOptionalNumber(field, minVal, maxVal) {
+      return !(field in request.resource.data) ||
+        (request.resource.data[field] is number &&
+         request.resource.data[field] >= minVal &&
+         request.resource.data[field] <= maxVal);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        url.size() <= 2048 &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.size() >= 10 &&
+        dateStr.size() <= 40 &&
+        dateStr.matches("^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z?)?$");
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function isValidCoordinates(coords) {
+      return coords is map &&
+        coords.keys().hasOnly(['lat', 'lng']) &&
+        coords.keys().hasAll(['lat', 'lng']) &&
+        coords.lat is number && coords.lat >= -90 && coords.lat <= 90 &&
+        coords.lng is number && coords.lng >= -180 && coords.lng <= 180;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidProperty(data, propertyId) {
+      return hasOnlyAllowedFields([
+          'id', 'title', 'description', 'type', 'status', 'price', 'priceUnit',
+          'bedrooms', 'bathrooms', 'area', 'yearBuilt', 'images', 'address',
+          'city', 'neighborhood', 'coordinates', 'amenities', 'agentId',
+          'ownerId', 'approvalStatus', 'rejectionReason', 'verified', 'featured',
+          'createdAt', 'views', 'reraId', 'approval', 'furnishing', 'parking',
+          'facing', 'securityDeposit', 'maintenance', 'priceHistory'
+        ]) &&
+        hasRequiredFields([
+          'id', 'title', 'description', 'type', 'status', 'price', 'priceUnit',
+          'bedrooms', 'bathrooms', 'area', 'yearBuilt', 'images', 'address',
+          'city', 'neighborhood', 'coordinates', 'amenities', 'agentId',
+          'featured', 'createdAt', 'views'
+        ]) &&
+        data.id is string && data.id == propertyId &&
+        data.id.size() >= 1 && data.id.size() <= 128 &&
+        isValidString(data.title, 3, 200) &&
+        isValidString(data.description, 10, 5000) &&
+        data.type in ['apartment', 'house', 'villa', 'studio', 'penthouse', 'townhouse'] &&
+        data.status in ['for-sale', 'for-rent', 'sold', 'rented'] &&
+        data.price is number && data.price > 0 && data.price <= 100000000000 &&
+        data.priceUnit in ['month', 'total'] &&
+        data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 50 &&
+        data.bathrooms is number && data.bathrooms >= 0 && data.bathrooms <= 50 &&
+        data.area is number && data.area > 0 && data.area <= 1000000 &&
+        data.yearBuilt is number && data.yearBuilt >= 1800 && data.yearBuilt <= 2100 &&
+        isValidList(data.images, 20) &&
+        isValidString(data.address, 3, 300) &&
+        isValidString(data.city, 2, 100) &&
+        isValidString(data.neighborhood, 2, 100) &&
+        isValidCoordinates(data.coordinates) &&
+        isValidList(data.amenities, 50) &&
+        isValidString(data.agentId, 1, 128) &&
+        data.featured is bool &&
+        isValidDateString(data.createdAt) &&
+        data.views is number && data.views >= 0 && data.views <= 100000000 &&
+        isValidOptionalString('ownerId', 1, 128) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['approved', 'pending', 'rejected']) &&
+        isValidOptionalString('rejectionReason', 0, 1000) &&
+        (!('verified' in data) || data.verified is bool) &&
+        isValidOptionalString('reraId', 1, 100) &&
+        isValidOptionalString('approval', 1, 200) &&
+        (!('furnishing' in data) || data.furnishing in ['Fully Furnished', 'Semi-Furnished', 'Unfurnished']) &&
+        isValidOptionalString('parking', 1, 100) &&
+        (!('facing' in data) || data.facing in ['East', 'North', 'North-East', 'West', 'South']) &&
+        isValidOptionalNumber('securityDeposit', 0, 1000000000) &&
+        isValidOptionalNumber('maintenance', 0, 10000000) &&
+        (!('priceHistory' in data) || isValidList(data.priceHistory, 60));
+    }
+
+    function isValidSellerProfile(profile) {
+      return profile is map &&
+        profile.keys().hasOnly([
+          'phone', 'city', 'sellerType', 'agencyName', 'bio', 'reraAgentId', 'verifiedSeller'
+        ]) &&
+        profile.keys().hasAll(['phone', 'city', 'sellerType']) &&
+        isValidString(profile.phone, 7, 25) &&
+        isValidString(profile.city, 2, 100) &&
+        profile.sellerType in ['Owner', 'Agent', 'Builder'] &&
+        (!('agencyName' in profile) || isValidString(profile.agencyName, 1, 150)) &&
+        (!('bio' in profile) || isValidString(profile.bio, 0, 1000)) &&
+        (!('reraAgentId' in profile) || isValidString(profile.reraAgentId, 1, 100)) &&
+        (!('verifiedSeller' in profile) || profile.verifiedSeller is bool);
+    }
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields([
+          'id', 'name', 'email', 'role', 'isSeller',
+          'sellerProfile', 'accountStatus', 'joinedAt', 'avatar'
+        ]) &&
+        hasRequiredFields(['id', 'name', 'email', 'role']) &&
+        data.id is string && data.id == userId &&
+        data.id.size() >= 1 && data.id.size() <= 128 &&
+        isValidString(data.name, 1, 100) &&
+        isValidEmail(data.email) &&
+        data.role in ['user', 'seller', 'admin'] &&
+        (!('isSeller' in data) || data.isSeller is bool) &&
+        (!('sellerProfile' in data) || isValidSellerProfile(data.sellerProfile)) &&
+        (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended']) &&
+        (!('joinedAt' in data) || isValidDateString(data.joinedAt)) &&
+        (!('avatar' in data) || isValidUrl(data.avatar));
+    }
+
+    function isValidVisit(data, visitId) {
+      return hasOnlyAllowedFields([
+          'id', 'propertyId', 'date', 'time', 'name', 'email',
+          'phone', 'message', 'createdAt', 'status', 'leadStatus'
+        ]) &&
+        hasRequiredFields([
+          'id', 'propertyId', 'date', 'time', 'name', 'email',
+          'phone', 'message', 'createdAt'
+        ]) &&
+        data.id is string && data.id == visitId &&
+        data.id.size() >= 1 && data.id.size() <= 128 &&
+        isValidString(data.propertyId, 1, 128) &&
+        isValidDateString(data.date) &&
+        isValidString(data.time, 1, 40) &&
+        isValidString(data.name, 1, 100) &&
+        isValidEmail(data.email) &&
+        isValidString(data.phone, 7, 25) &&
+        isValidString(data.message, 0, 2000) &&
+        isValidDateString(data.createdAt) &&
+        (!('status' in data) || data.status in ['pending', 'confirmed', 'completed', 'cancelled']) &&
+        (!('leadStatus' in data) || data.leadStatus in ['New', 'Contacted', 'Visit Done', 'Closed']);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Properties:
+    // - Approved properties are readable by authenticated users.
+    // - Owners can read their own properties regardless of approval status.
+    // - Admins have full read, write, and approval control.
+    // - Sellers can create properties with approvalStatus == 'pending' and ownerId == auth.uid.
+    // - Owners can update/delete their own properties without self-approving or altering admin-only fields.
+    match /properties/{propertyId} {
+      allow read: if isAuthenticated() && (
+        resource.data.approvalStatus == 'approved' ||
+        (('ownerId' in resource.data) && resource.data.ownerId == request.auth.uid) ||
+        isAdmin()
+      );
+
+      allow create: if isValidProperty(request.resource.data, propertyId) && (
+        isAdmin() ||
+        (isSeller() &&
+         ('ownerId' in request.resource.data) &&
+         request.resource.data.ownerId == request.auth.uid &&
+         ('approvalStatus' in request.resource.data) &&
+         request.resource.data.approvalStatus == 'pending' &&
+         (!('verified' in request.resource.data) || request.resource.data.verified == false) &&
+         request.resource.data.featured == false &&
+         !('rejectionReason' in request.resource.data) &&
+         request.resource.data.views == 0)
+      );
+
+      allow update: if isValidProperty(request.resource.data, propertyId) && (
+        isAdmin() ||
+        (isActiveUser() &&
+         ('ownerId' in resource.data) &&
+         resource.data.ownerId == request.auth.uid &&
+         areImmutableFieldsUnchanged([
+           'id', 'ownerId', 'createdAt', 'verified', 'featured', 'rejectionReason', 'views'
+         ]) &&
+         (!('approvalStatus' in request.resource.data)
+           ? !('approvalStatus' in resource.data)
+           : (request.resource.data.approvalStatus == 'pending' ||
+              (('approvalStatus' in resource.data) &&
+               request.resource.data.approvalStatus == resource.data.approvalStatus))))
+      );
+
+      allow delete: if isAdmin() || (
+        isActiveUser() &&
+        ('ownerId' in resource.data) &&
+        resource.data.ownerId == request.auth.uid
+      );
+    }
+
+    // Users:
+    // - Contains PII (email, phone); strictly private to the owner and admins.
+    // - Users can create their own profile only with role == 'user' and unverified seller status.
+    // - Users can update their own profile without escalating role to 'admin', changing accountStatus,
+    //   or setting sellerProfile.verifiedSeller to true.
+    // - Admins can read, create, update, and delete all user profiles.
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isValidUser(request.resource.data, userId) && (
+        isAdmin() ||
+        (isOwner(userId) &&
+         request.resource.data.role == 'user' &&
+         (!('isSeller' in request.resource.data) || request.resource.data.isSeller == false) &&
+         (!('accountStatus' in request.resource.data) || request.resource.data.accountStatus == 'active') &&
+         (!('sellerProfile' in request.resource.data) ||
+          !('verifiedSeller' in request.resource.data.sellerProfile) ||
+          request.resource.data.sellerProfile.verifiedSeller == false))
+      );
+
+      allow update: if isValidUser(request.resource.data, userId) && (
+        isAdmin() ||
+        (isOwner(userId) &&
+         isActiveUser() &&
+         areImmutableFieldsUnchanged(['id', 'joinedAt', 'accountStatus']) &&
+         (request.resource.data.role == resource.data.role ||
+          (request.resource.data.role == 'seller' &&
+           resource.data.role == 'user' &&
+           ('sellerProfile' in request.resource.data))) &&
+         (!('sellerProfile' in request.resource.data) ||
+          !('verifiedSeller' in request.resource.data.sellerProfile) ||
+          request.resource.data.sellerProfile.verifiedSeller == false ||
+          (('sellerProfile' in resource.data) &&
+           ('verifiedSeller' in resource.data.sellerProfile) &&
+           request.resource.data.sellerProfile.verifiedSeller == resource.data.sellerProfile.verifiedSeller)))
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Visits:
+    // - Readable by admins, the buyer (matching auth.token.email), and the property's owner/seller.
+    // - Authenticated active users can create visits for existing properties with their own email,
+    //   initial status 'pending', and initial leadStatus 'New'.
+    // - Buyers can reschedule/cancel their own visits; property owners can update status/leadStatus;
+    //   admins have full update/delete control.
+    match /visits/{visitId} {
+      function isVisitBuyer() {
+        return isAuthenticated() &&
+          request.auth.token.email != null &&
+          resource.data.email == request.auth.token.email;
+      }
+
+      allow read: if isAdmin() ||
+        isVisitBuyer() ||
+        isPropertyOwner(resource.data.propertyId);
+
+      allow create: if isActiveUser() &&
+        isValidVisit(request.resource.data, visitId) &&
+        exists(/databases/$(database)/documents/properties/$(request.resource.data.propertyId)) &&
+        (isAdmin() ||
+         (request.auth.token.email != null &&
+          request.resource.data.email == request.auth.token.email &&
+          (!('status' in request.resource.data) || request.resource.data.status == 'pending') &&
+          (!('leadStatus' in request.resource.data) || request.resource.data.leadStatus == 'New')));
+
+      allow update: if isValidVisit(request.resource.data, visitId) && (
+        isAdmin() ||
+        (isActiveUser() &&
+         isVisitBuyer() &&
+         areImmutableFieldsUnchanged(['id', 'propertyId', 'email', 'createdAt', 'leadStatus']) &&
+         (!('status' in request.resource.data)
+           ? !('status' in resource.data)
+           : (request.resource.data.status == 'cancelled' ||
+              (('status' in resource.data) && request.resource.data.status == resource.data.status)))) ||
+        (isActiveUser() &&
+         isPropertyOwner(resource.data.propertyId) &&
+         areImmutableFieldsUnchanged([
+           'id', 'propertyId', 'date', 'time', 'name', 'email', 'phone', 'message', 'createdAt'
+         ]))
+      );
+
+      allow delete: if isAdmin() || (
+        isActiveUser() &&
+        (isVisitBuyer() || isPropertyOwner(resource.data.propertyId))
+      );
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

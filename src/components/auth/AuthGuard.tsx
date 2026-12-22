@@ -17,6 +17,6 @@ export default function AuthGuard({
 
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (requireAdmin && user?.role !== "admin")
-    return <Navigate to="/" replace />;
+    return <Navigate to="/admin/login" replace />;
   return children;
 }
